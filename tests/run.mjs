@@ -3285,6 +3285,157 @@ try {
   }
 
   /*
+    広い画面では、プレビューの横につまみを置く。
+
+    ── 直したのは「パソコンのほうが手ぜまだった」こと ──
+
+    プレビューは画面に貼り付いていて、幅は本文の列いっぱいまで大きくなる。
+    ところがノートパソコンの画面は、携帯より**縦が短い**。実測：
+
+      1440×830  貼り付いた台の下に残る高さ 342px  横の余り 962px
+       390×844  貼り付いた台の下に残る高さ 442px  横の余り  66px
+
+    つまみを動かす場所が、パソコンでは携帯より 100px せまい。
+    そして横には 962px 空いている。縮めるのではなく、空いた横を使う。
+
+    ── 何を見張るか ──
+
+    「2列になっているか」だけでは足りない。2列にしたせいで
+    **プレビューが途中で消える**という壊れかたがあって、実際に踏んだ。
+    台が貼り付いて動ける範囲は親の箱の高さで決まるので、左だけを
+    囲うと、つまみの途中でプレビューが画面の上へ出ていってしまう。
+
+    だから「横に並ぶ」「つまみに高さが使える」「下まで送っても
+    プレビューが消えない」の3つを見る。あわせて、**せまい画面に
+    漏れていないこと**も見る。携帯の見え方は1画素も変えていない。
+  */
+  console.log('\n■ 広い画面では、横に並べる');
+  {
+    const openStudio = async (w, h) => {
+      const page = await browser.newPage({ viewport: { width: w, height: h } });
+      await page.route('**huggingface.co/**', (r) => r.abort());
+      await page.route('**cdn.jsdelivr.net/**', (r) => r.abort());
+      await page.goto(BASE, { waitUntil: 'networkidle' });
+      await page
+        .getByRole('button', { name: 'はじめる' })
+        .click()
+        .catch(() => {});
+      await page.setInputFiles('input[type=file]', join(FIXTURES, 'photo-mark.png'));
+      await page.waitForTimeout(500);
+      await page.getByRole('button', { name: /つぎへ：フレームをえらぶ/ }).click();
+      await page.waitForTimeout(250);
+      await page.setInputFiles('input[type=file]', join(FIXTURES, 'neon.png'));
+      await page.waitForTimeout(4000);
+      await page.getByRole('button', { name: /これでOK/ }).click();
+      await page.waitForTimeout(1500);
+      return page;
+    };
+
+    /*
+      つまみの列の頭を、ヘッダーのすぐ下まで持ってくる。
+      人が「つまみを触りはじめる」ところと同じ画面を作ってから測る。
+    */
+    const look = (page) =>
+      page.evaluate(() => {
+        const stage = document.querySelector('.card--studio .stage');
+        const dock = stage.closest('.stage-dock');
+        const stack = document.querySelector('.card--studio .stack');
+        scrollTo(0, Math.max(0, stack.getBoundingClientRect().top + scrollY - 62));
+        const d = dock.getBoundingClientRect();
+        const s = stack.getBoundingClientRect();
+        // 横に並んでいるか（つまみの左端が、台の右端より右にある）
+        const side = s.left >= d.right - 1;
+        /*
+          つまみに使える高さ。横に並んでいれば台に邪魔されない。
+
+          縦に並んでいるときは「ヘッダーの下に台が貼り付いている」状態で測る。
+          そのときの台の現在位置（d.bottom）を使うと、貼り付きが壊れて
+          台が画面の外へ出ているときに**高さが足りているように見えてしまう**。
+          実際その見まちがいをした。だから高さのほうから計算する。
+        */
+        const top = side ? 62 : 62 + d.height;
+        return {
+          side,
+          room: Math.round(innerHeight - top),
+          // いちどに全部見えているつまみの数
+          rows: [...stack.children].filter((e) => {
+            const r = e.getBoundingClientRect();
+            return r.height > 0 && r.top >= top && r.bottom <= innerHeight;
+          }).length,
+          wide: document.documentElement.scrollWidth > innerWidth + 1,
+        };
+      });
+
+    /* つまみの列のいちばん下まで送ったとき、プレビューがまだ見えているか */
+    const tail = (page) =>
+      page.evaluate(() => {
+        const stage = document.querySelector('.card--studio .stage');
+        const stack = document.querySelector('.card--studio .stack');
+        const b = stack.getBoundingClientRect();
+        scrollTo(0, Math.max(0, b.bottom + scrollY - innerHeight));
+        const r = stage.getBoundingClientRect();
+        return { top: Math.round(r.top), bottom: Math.round(r.bottom), vh: innerHeight };
+      });
+
+    {
+      const page = await openStudio(1280, 900);
+      const m = await look(page);
+      check(
+        'パソコンでは、プレビューの横につまみが並ぶ',
+        m.side,
+        m.side ? '横ならび' : '縦のまま',
+      );
+      /*
+        せまい画面で残るのは 442px。横に並べたぶん、それより広くなっていないと
+        直した意味が無い。600px は「つまみ4本ぶん」の目安。
+      */
+      check(
+        'つまみに使える高さが、画面ぶんある',
+        m.room >= 600 && m.rows >= 4,
+        `高さ ${m.room}px / いちどに見えるつまみ ${m.rows} 個`,
+      );
+      const t = await tail(page);
+      check(
+        'つまみの下まで送っても、プレビューが消えない',
+        t.top >= -1 && t.bottom <= t.vh + 1,
+        `プレビュー ${t.top}〜${t.bottom}px / 画面 ${t.vh}px`,
+      );
+      await page.close();
+    }
+
+    /* 広げたせいで、横にはみ出していないか */
+    for (const [w, h] of [
+      [1000, 800],
+      [1280, 900],
+      [1920, 1080],
+    ]) {
+      const page = await openStudio(w, h);
+      const m = await look(page);
+      check(`${w}px で横スクロールが出ない`, !m.wide);
+      await page.close();
+    }
+
+    /*
+      携帯には1画素も漏らさない。
+
+      縦に並んだままであること。そして、つまみの下まで送っても
+      プレビューが付いて来ること（左を箱で囲んだとき、ここが壊れた）。
+    */
+    {
+      const page = await openStudio(390, 844);
+      const m = await look(page);
+      check('せまい画面では、いままでどおり縦に並ぶ', !m.side, m.side ? '横ならび' : '縦ならび');
+      const t = await tail(page);
+      check(
+        'せまい画面でも、下まで送るとプレビューが付いて来る',
+        t.top >= -1 && t.bottom <= t.vh + 1,
+        `プレビュー ${t.top}〜${t.bottom}px / 画面 ${t.vh}px`,
+      );
+      await page.close();
+    }
+  }
+
+  /*
     どこを切りぬくか。
 
     ── 直したのは「選べなかった」こと ──
