@@ -5,6 +5,7 @@
  * ボタンでも同じことができるので、ジェスチャーを知らない人でも詰まらない。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
 import {
   bitmapToPngBlob,
   canvasToBlob,
@@ -16,11 +17,13 @@ import {
 import { play } from '../lib/sound';
 import { PEER_LOOKS, drawPeerIcon } from '../lib/peerIcon';
 import type { Hole } from '../lib/hole';
-import { EXPORT_SIZE, type Placement, type RecipeLock } from '../lib/recipe';
+import { EXPORT_SIZE, type Placement, type Plate, type RecipeLock } from '../lib/recipe';
+import { PLATE_BASE_SIZE, drawPlate, platefontReady, startPlate } from '../lib/plate';
 import { CONTACT_URL, SHARE_ON, TOOL_URL } from '../lib/frameApi';
 import { Button, Note, Segmented, Sheet, Slider, Toggle } from './ui';
 import { Sprite } from './Sprite';
 import { FrameHandoff } from './FrameHandoff';
+import { PlateFields } from './PlateFields';
 import {
   IconArrowLeft,
   IconDownload,
@@ -196,7 +199,7 @@ function clipToShape(ctx: CanvasRenderingContext2D, w: number, h: number, shape:
   大きさとかたむきのつまみは「写真の大きさ」と書いてあるとおり写真に効く。
   指で動かす相手だけが切り替わる、という形にすると覚えることが増えない。
 */
-type Target = 'photo' | 'frame' | 'crop';
+type Target = 'photo' | 'frame' | 'crop' | 'plate';
 
 const IDENTITY: Transform = { x: 0, y: 0, scale: 1, rotation: 0, flipped: false };
 
@@ -208,6 +211,7 @@ export function ComposeStudio({
   framePlacement = null,
   fromLink = false,
   frameName: givenName = '',
+  givenPlate = null,
   active,
   onBack,
   onChangePhoto,
@@ -247,6 +251,14 @@ export function ComposeStudio({
   fromLink?: boolean;
   /** 配った人がつけた名前。無ければ空 */
   frameName?: string;
+  /**
+   * 配った人が決めた、名前を置くところ。
+   *
+   * 入っていれば、もらった人の画面に**名前の欄だけ**が出る。
+   * 置き場所・字体・色は触らせない。そこはフレームの絵の一部で、
+   * 動かされるとそろわなくなる。
+   */
+  givenPlate?: Plate | null;
   /** この画面が表示されているか。隠れている間は幅が0なので描き直さない。 */
   active: boolean;
   onBack: () => void;
@@ -276,6 +288,20 @@ export function ComposeStudio({
   const [shape, setShape] = useState<Shape>('fill');
   /* 切りぬく窓を、写真のどこに置くか（型の説明に経緯を書いた）。既定はまん中 */
   const [crop, setCrop] = useState<Crop>(CENTER);
+  /*
+    ネームプレート。
+
+    `plate` は**置き場所と見た目**。配る人が決めて、レシピに焼きこまれる。
+    `plateText` は**打った字**。こちらは焼きこまない。もらった人のものだから。
+
+    配る人が置き場所を決めるときも字を打つが、それは見本であって、
+    もらった人には渡さない。**下書きの字が他人のアイコンに入る**のは、
+    いちばん恥ずかしい壊れかた。
+  */
+  const [plate, setPlate] = useState<Plate | null>(givenPlate);
+  const [plateText, setPlateText] = useState('');
+  /* 打った字が、その字体で描ける状態になっているか（lib/plate.ts に経緯） */
+  const [fontReady, setFontReady] = useState(true);
   // 一度でも触ったら、操作の案内は引っ込める
   const [touched, setTouched] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -344,8 +370,14 @@ export function ComposeStudio({
       輪でないフレームのために、下の「写真のかたち」で戻せるようにしてある。
     */
     setShape('circle');
+    /*
+      名前の置き場所は、配った人が決めたものをそのまま使う。
+      打つ字は空にする。**前のフレームで打った字が、次のフレームに残らない**ように。
+    */
+    setPlate(givenPlate);
+    setPlateText('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frame, lock, framePlacement]);
+  }, [frame, lock, framePlacement, givenPlate]);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   /** シーンごとの小さなキャンバス。本体と同じ rAF の中でまとめて描く */
@@ -365,8 +397,58 @@ export function ComposeStudio({
   } | null>(null);
   const rafRef = useRef(0);
 
-  const t = target === 'frame' ? frameT : photoT;
-  const setT = target === 'frame' ? setFrameT : setPhotoT;
+  /*
+    指とつまみの相手。
+
+    ネームプレートだけは `Transform` を持っていない（持たせると、
+    反転や拡大といった「字には意味の無いもの」まで型に入ってしまう）。
+    代わりに、ここで Transform のふりをさせる。こうすると
+    **指でうごかす・±・まわす・大きさのつまみが、1行も足さずにそのまま効く。**
+    大きさは、置きはじめの字の高さ（PLATE_BASE_SIZE）を 100% とする。
+  */
+  const plateT: Transform = plate
+    ? { x: plate.x, y: plate.y, scale: plate.size / PLATE_BASE_SIZE, rotation: plate.rotation, flipped: false }
+    : IDENTITY;
+  const setPlateT: Dispatch<SetStateAction<Transform>> = (next) =>
+    setPlate((cur) => {
+      if (!cur) return cur;
+      const from: Transform = {
+        x: cur.x,
+        y: cur.y,
+        scale: cur.size / PLATE_BASE_SIZE,
+        rotation: cur.rotation,
+        flipped: false,
+      };
+      const to = typeof next === 'function' ? next(from) : next;
+      const size = Math.max(12, to.scale * PLATE_BASE_SIZE);
+      return {
+        ...cur,
+        x: to.x,
+        y: to.y,
+        rotation: to.rotation,
+        size,
+        /*
+          入る幅は、字の高さに連れて動かす。
+
+          別のつまみにすると、配る人が決めることが1つ増えるのに、
+          「幅」だけ動かして得られるものがほとんど無い（はみ出したぶんは
+          どうせ縮むので、見た目はほぼ同じになる）。
+          字6〜7文字ぶん、というのを保つ。
+        */
+        width: Math.round(size * 6.5),
+      };
+    });
+
+  /*
+    名前の欄を外したら、指の相手も写真に戻す。
+    無くなったものを選んだままだと、指で動かしても何も起きない画面になる。
+  */
+  useEffect(() => {
+    if (!plate) setTarget((cur) => (cur === 'plate' ? 'photo' : cur));
+  }, [plate]);
+
+  const t = target === 'frame' ? frameT : target === 'plate' ? plateT : photoT;
+  const setT = target === 'frame' ? setFrameT : target === 'plate' ? setPlateT : setPhotoT;
 
   /*
     写真が差し替わったら、写真の位置と切りぬきを初期に戻す。
@@ -453,6 +535,31 @@ export function ComposeStudio({
     setPhotoT(fitToHole);
     setCrop(CENTER);
   }, [photo, fitToHole]);
+
+  /*
+    名前を置きはじめる高さ。**穴のすぐ下。**
+
+    アイコンフレームはたいてい輪で、下に飾り帯やリボンが付いている。
+    名前はそこに乗る。だから穴の下端から少し下げたところから始める。
+
+    穴が分からないフレームでは、まん中より少し下。
+    どちらにしても配る人が指で動かすので、ここは「だいたい当たっていればよい」。
+  */
+  const plateStartY = useMemo(() => {
+    const low = Math.round(EXPORT_SIZE * 0.34);
+    if (!hole) return low;
+    const fh = frame.height * frameBase;
+    const bottom = (hole.cy + hole.ry - 0.5) * fh;
+    /*
+      下は 0.34 で止める。穴が絵いっぱいのフレームだと、穴の下端は
+      まるく切りぬかれる線の外（半径 540 の外）に出てしまう。
+      0.34（y=367）なら、丸の中に残る横幅が 790px あるので、名前が収まる。
+      上は 0.2 で止める。穴が小さいフレームでも、穴にかぶせない。
+    */
+    return Math.round(clamp(bottom - 20, EXPORT_SIZE * 0.2, low));
+    // フレームを動かすたびに動かしたくはない。置きはじめの値としてだけ読む。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hole, frame, frameBase]);
 
   /*
     「共有できるか」は navigator.share の有無だけでは分からない。
@@ -578,6 +685,8 @@ export function ComposeStudio({
 
       drawLayer(photo, photoBase, photoT, shape, crop);
       drawLayer(frame, frameBase, frameT);
+      // 名前はフレームの上。フレームの絵に描いてある板の上に乗る字なので。
+      if (plate) drawPlate(ctx, size, k, plate, plateText);
 
       if (withOverlay && round) {
         // 丸く切り抜いたときに消える範囲を、うすく暗くして見せる。
@@ -600,7 +709,7 @@ export function ComposeStudio({
         ctx.restore();
       }
     },
-    [photo, frame, photoBase, frameBase, photoT, frameT, round, gap, shape, crop],
+    [photo, frame, photoBase, frameBase, photoT, frameT, round, gap, shape, crop, plate, plateText],
   );
 
   /*
@@ -753,6 +862,41 @@ export function ComposeStudio({
     return () => window.removeEventListener('resize', onResize);
   }, [scheduleRender]);
 
+  /*
+    打った字が、その字体で描ける状態になるまで待つ。
+
+    ── ここを飛ばすと、静かに壊れる ──
+
+    canvas の `fillText` は、字体がまだ無くても**黙って代わりの字体で描く**。
+    例外も出ない。画面では間に合って見えることさえある。それでも
+    **保存した PNG だけ字体が違う**ということが起きて、しかも気づけない。
+
+    前に踏んだ「覚え直すと置きかたが落ちる」とまったく同じ形
+    —— 静かに壊れて、次に開いたときだけ分かる種類の不具合。
+
+    だから「間に合ったか」を持っておいて、**間に合うまで保存させない**。
+    字が変わるたびに見る。新しい字は新しい切れ端を要るので、
+    一度間に合ったからといって、次の字が描けるとは限らない。
+  */
+  useEffect(() => {
+    const name = plateText.trim();
+    if (!plate || !name) {
+      setFontReady(true);
+      return;
+    }
+    let alive = true;
+    setFontReady(false);
+    void platefontReady(plate.font, name).then((ok) => {
+      if (!alive) return;
+      setFontReady(ok);
+      // 字体が届いても paint の中身は変わらないので、ここから描き直す
+      scheduleRender();
+    });
+    return () => {
+      alive = false;
+    };
+  }, [plate?.font, plateText, scheduleRender]);
+
   // 予約の片づけは、この部品が消えるときだけ。
   useEffect(
     () => () => {
@@ -900,6 +1044,17 @@ export function ComposeStudio({
   const resetTarget = () => {
     play('back');
     // 写真の「もどす先」は、穴に合わせた場所。初期表示と同じところへ戻す。
+    if (target === 'plate') {
+      /*
+        もどすのは**置き場所だけ**。字体・色・ふちどりはそのまま残す。
+        ボタンには「位置をもどす」と書いてある。押したら色まで戻っていた、
+        というのは、書いてあることと違うことをしたことになる。
+      */
+      setPlate((p) =>
+        p ? { ...startPlate(plateStartY), font: p.font, color: p.color, edge: p.edge } : p,
+      );
+      return;
+    }
     setT(target === 'frame' ? IDENTITY : fitToHole);
   };
 
@@ -950,7 +1105,8 @@ export function ComposeStudio({
   // 画面の中身が変わったら、少し落ち着いてから書き出しておく。
   // 指を動かしている最中に毎回 PNG を作ると重いので、止まってからにする。
   useEffect(() => {
-    if (!active) return;
+    // 字体が間に合っていないあいだは作らない。作ると代わりの字体で焼ける。
+    if (!active || !fontReady) return;
     let alive = true;
     const id = setTimeout(async () => {
       try {
@@ -965,7 +1121,7 @@ export function ComposeStudio({
       alive = false;
       clearTimeout(id);
     };
-  }, [buildBlob, active, putReady]);
+  }, [buildBlob, active, putReady, fontReady]);
 
   useEffect(() => () => putReady(null), [putReady]);
 
@@ -1175,7 +1331,15 @@ export function ComposeStudio({
           className="stage"
           tabIndex={0}
           role="application"
-          aria-label={`${target === 'crop' ? '切りぬく場所' : target === 'photo' ? '写真' : 'フレーム'}の位置あわせ。矢印キーで動かせます`}
+          aria-label={`${
+            target === 'crop'
+              ? '切りぬく場所'
+              : target === 'photo'
+                ? '写真'
+                : target === 'plate'
+                  ? '名前'
+                  : 'フレーム'
+          }の位置あわせ。矢印キーで動かせます`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -1323,23 +1487,24 @@ export function ComposeStudio({
           動かせるものが写真しか無いのに切り替えを出すと、
           押して何も起きない選択肢になる。
         */}
+        {/*
+          名前は、ここに1つ足すだけで置けるようになる。
+
+          指でうごかす・±・まわす・大きさのつまみは、
+          もう全部ここを通っている（plateT の adapter）。
+          **新しい操作を1つも作らない。**覚えることが増えない。
+        */}
         {!lock && (
         <Segmented<Target>
           ariaLabel="うごかすもの"
           value={target}
           onChange={setTarget}
-          options={
-            shape === 'fill'
-              ? [
-                  { value: 'photo', label: '写真をうごかす' },
-                  { value: 'frame', label: 'フレームをうごかす' },
-                ]
-              : [
-                  { value: 'photo', label: '写真' },
-                  { value: 'frame', label: 'フレーム' },
-                  { value: 'crop', label: '切りぬく場所' },
-                ]
-          }
+          options={[
+            { value: 'photo', label: shape === 'fill' && !plate ? '写真をうごかす' : '写真' },
+            { value: 'frame', label: shape === 'fill' && !plate ? 'フレームをうごかす' : 'フレーム' },
+            ...(shape === 'fill' ? [] : [{ value: 'crop' as Target, label: '切りぬく場所' }]),
+            ...(plate ? [{ value: 'plate' as Target, label: '名前' }] : []),
+          ]}
         />
         )}
 
@@ -1371,18 +1536,24 @@ export function ComposeStudio({
           >
             <IconRotate />
           </Button>
-          <Button
-            variant="icon"
-            onClick={() => {
-              play('toggleOn');
-              setT((t0) => ({ ...t0, flipped: !t0.flipped }));
-            }}
-            aria-label="左右を反転する"
-            title="左右反転"
-            sound={null}
-          >
-            <IconFlip />
-          </Button>
+          {/*
+            左右反転は、名前には効かない（字をひっくり返しても読めなくなるだけ）。
+            押して何も起きないボタンを並べないので、そのときだけ消す。
+          */}
+          {target !== 'plate' && (
+            <Button
+              variant="icon"
+              onClick={() => {
+                play('toggleOn');
+                setT((t0) => ({ ...t0, flipped: !t0.flipped }));
+              }}
+              aria-label="左右を反転する"
+              title="左右反転"
+              sound={null}
+            >
+              <IconFlip />
+            </Button>
+          )}
           <Button variant="ghost" onClick={resetTarget} sound={null} style={{ flex: '1 1 110px' }}>
             <IconRefresh size={18} />
             位置をもどす
@@ -1398,7 +1569,13 @@ export function ComposeStudio({
           狙えないまま「−」を何回も押すことになっていた。
         */}
         <Slider
-          label={target === 'photo' ? '写真の大きさ' : 'フレームの大きさ'}
+          label={
+            target === 'frame'
+              ? 'フレームの大きさ'
+              : target === 'plate'
+                ? '名前の大きさ'
+                : '写真の大きさ'
+          }
           value={Math.round(t.scale * 100)}
           defaultValue={100}
           min={15}
@@ -1511,6 +1688,27 @@ export function ComposeStudio({
           )}
         </div>
 
+        {/*
+          ネームプレート。
+
+          配る人には「置き場所・字体・色」を、もらった人には「名前の欄」だけ。
+          線の引きかたは写真のかたちと同じで、**その人のものはその人が決める**。
+          名前の字はその人の名前なので、こちらで決めてはいけない。
+          置き場所はフレームの絵の一部なので、動かされるとそろわない。
+
+          置き場所そのものは、上の「うごかすもの → 名前」で指で動かす。
+          つまみを3本立てるより、絵を見ながら置けるほうが速い。
+        */}
+        <PlateFields
+          plate={plate}
+          setPlate={setPlate}
+          text={plateText}
+          setText={setPlateText}
+          startY={plateStartY}
+          editable={!lock}
+          waiting={!fontReady}
+        />
+
         {(!lock || lock.gap === null) && (
         <div className="field">
           <div className="field__row">
@@ -1549,25 +1747,48 @@ export function ComposeStudio({
           iPhone は共有シート、それ以外はダウンロード。
           共有は、保存できない端末では「送る」ための道具として下に置く。
         */}
+        {/*
+          字体が間に合うまでは、保存させない。
+
+          ここで通すと、**代わりの字体で焼かれた PNG** が出ていく。
+          しかも画面では間に合って見えることがあるので、本人は気づけない。
+          止めるだけでは意味が分からないので、理由を日本語で置く。
+        */}
+        {/*
+          強調色（note--warn）にはしない。画面で目を引くものは
+          「いま押すところ」1か所だけ、というのがこの道具の決まり
+          （styles.css の冒頭）。ここを強調すると、押せないものがいちばん目立つ。
+        */}
+        {!fontReady && (
+          <Note>
+            <span>
+              <IconWarn size={16} /> <b>名前の字体を読み込んでいます。</b>
+              <br />
+              そろえるために、どの端末でも同じ字で出るようにしています。
+              少し待つと保存できます（読み込めないときは、名前を空にすれば保存できます）。
+            </span>
+          </Note>
+        )}
+
         {isIOS && canShare ? (
           <>
-            <Button variant="primary" onClick={saveToPhone} disabled={busy}>
+            <Button variant="primary" onClick={saveToPhone} disabled={busy || !fontReady}>
               <IconShare size={20} />
               {busy ? '書き出しています…' : '写真アプリにほぞんする'}
             </Button>
-            <Button variant="ghost" onClick={downloadNow} disabled={busy}>
+            <Button variant="ghost" onClick={downloadNow} disabled={busy || !fontReady}>
               <IconDownload size={18} />
               ファイルとしてダウンロード
             </Button>
           </>
         ) : (
           <>
-            <Button variant="primary" onClick={downloadNow} disabled={busy}>
+            <Button variant="primary" onClick={downloadNow} disabled={busy || !fontReady}>
               <IconDownload size={20} />
               {busy ? '書き出しています…' : '画像をほぞんする'}
             </Button>
             {canShare && (
-              <Button variant="ghost" onClick={saveToPhone} disabled={busy}>
+              <Button variant="ghost" onClick={saveToPhone} disabled={busy || !fontReady}>
                 <IconShare size={18} />
                 ほかのアプリに送る（保存ではありません）
               </Button>
@@ -1576,7 +1797,12 @@ export function ComposeStudio({
         )}
 
         {/* うまくいかなかったときの逃げ道。押しても保存できない人を、ここで拾う。 */}
-        <button type="button" className="link-quiet" onClick={openSheet} disabled={busy}>
+        <button
+          type="button"
+          className="link-quiet"
+          onClick={openSheet}
+          disabled={busy || !fontReady}
+        >
           携帯に入ってこないときは
         </button>
 
@@ -1651,6 +1877,7 @@ export function ComposeStudio({
           build={async () => ({ blob: await buildFrameBlob(), hole })}
           lockDefaults={{ gap, round }}
           framePlacement={{ ...frameT }}
+          plate={plate}
           saveLabel="とうめいにしたフレームだけを保存する"
           canShare={canShare}
           disabled={busy}

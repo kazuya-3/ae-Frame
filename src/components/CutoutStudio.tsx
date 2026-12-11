@@ -34,6 +34,7 @@ import { Button, Disclosure, Note, Progress, Segmented, Slider, Toggle } from '.
 import { Sprite } from './Sprite';
 import { FrameHandoff } from './FrameHandoff';
 import { findHole } from '../lib/hole';
+import type { Plate } from '../lib/recipe';
 import {
   IconBrush,
   IconCheck,
@@ -120,6 +121,14 @@ export function CutoutStudio({
   const [aiOffer, setAiOffer] = useState(false);
   const [undoCount, setUndoCount] = useState(0);
   const [backdrop, setBackdrop] = useState<Backdrop>('checker');
+  /*
+    名前を置くところ。**配るときだけ**使う。
+
+    この画面にはアイコンの絵が無いので、置き場所は渡す道具（FrameHandoff）の
+    見本の上で決める。ここが持っているのは、その値を画面が消えるまで
+    持っておくためだけ。
+  */
+  const [plate, setPlate] = useState<Plate | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const cursorRef = useRef<HTMLDivElement>(null);
@@ -768,6 +777,8 @@ export function CutoutStudio({
           */
           lockDefaults={{ gap: 'white', round: true }}
           adjustable={{ source: () => buildResult() }}
+          plate={plate}
+          setPlate={setPlate}
           saveLabel="とうめいなフレームだけ保存する"
           disabled={working}
           fileName={() => timestampName('frame_toka', 'png')}

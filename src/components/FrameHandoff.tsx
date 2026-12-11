@@ -22,17 +22,22 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
 import { play } from '../lib/sound';
 import { Button, Note, Slider, Toggle } from './ui';
 import { IconDownload, IconShare } from './Icons';
 import type { Hole } from '../lib/hole';
 import { get2d } from '../lib/image';
 import {
+  EXPORT_SIZE,
   embedRecipe,
   type Placement,
+  type Plate,
   type Recipe,
   type RecipeLock,
 } from '../lib/recipe';
+import { drawPlate, platefontReady } from '../lib/plate';
+import { PlateFields } from './PlateFields';
 import { CONTACT_URL, SHARE_ON, frameLink, putFrame } from '../lib/frameApi';
 
 export type Handoff = { blob: Blob; hole: Hole | null };
@@ -42,6 +47,8 @@ export function FrameHandoff({
   lockDefaults,
   framePlacement,
   adjustable,
+  plate = null,
+  setPlate,
   saveLabel,
   canShare = false,
   disabled = false,
@@ -68,6 +75,15 @@ export function FrameHandoff({
    * それで「大きすぎる／小さすぎる」は判断できる。
    */
   adjustable?: { source: () => ImageData | null };
+  /**
+   * 名前を置くところ。焼きこむのはここ。
+   *
+   * 決める場所は画面によって違う。位置あわせの画面は**絵の上で**決めて
+   * ここへ渡してくるだけ。背景けしの画面にはその絵が無いので、
+   * `setPlate` も受け取って、下の見本の上で決めさせる。
+   */
+  plate?: Plate | null;
+  setPlate?: Dispatch<SetStateAction<Plate | null>>;
   /** 保存ボタンの文言。画面ごとに言いかたが違うので、呼ぶ側が決める */
   saveLabel: string;
   canShare?: boolean;
@@ -82,6 +98,14 @@ export function FrameHandoff({
   const [busy, setBusy] = useState(false);
   /** この画面で決めた置き場所。位置あわせの画面から来たときは使わない */
   const [scale, setScale] = useState(1);
+  /*
+    見本の名前。**焼きこまない。**
+
+    配る人は置き場所を決めるために何か打つが、それは下書きであって
+    その人の名前ですらない。渡すのは置き場所だけ。
+    下書きの字が他人のアイコンに入るのは、いちばん恥ずかしい壊れかた。
+  */
+  const [plateText, setPlateText] = useState('');
   const previewRef = useRef<HTMLCanvasElement>(null);
   const sourceRef = useRef<ImageBitmap | null>(null);
 
@@ -146,6 +170,9 @@ export function FrameHandoff({
     const h = bmp.height * base * scale;
     ctx.drawImage(bmp, (size - w) / 2, (size - h) / 2, w, h);
 
+    // 名前は、フレームの上。もらった人の画面と同じ順で描く
+    if (plate) drawPlate(ctx, size, size / EXPORT_SIZE, plate, plateText);
+
     if (lockDefaults.round) {
       ctx.save();
       ctx.fillStyle = 'rgba(0,0,0,0.4)';
@@ -159,7 +186,69 @@ export function FrameHandoff({
   };
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(draw, [scale, lockOnShare, lockDefaults.gap, lockDefaults.round]);
+  useEffect(draw, [scale, lockOnShare, lockDefaults.gap, lockDefaults.round, plate, plateText]);
+
+  /*
+    見本も、字体が届いてから描き直す。
+
+    ここは保存を止めない。**名前の字は焼きこまれない**ので、間に合わなくても
+    出ていくものは壊れない。壊れるのは見本の見え方だけ。
+    それでも、置き場所を決める相手が別の字体だと置き場所がずれるので、
+    届いたら描き直す。
+  */
+  useEffect(() => {
+    if (!plate || !plateText.trim()) return;
+    let alive = true;
+    void platefontReady(plate.font, plateText.trim()).then(() => {
+      if (alive) draw();
+    });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plate?.font, plateText]);
+
+  /*
+    見本の上で、名前を指で動かす。
+
+    つまみ（よこ・たて）を3本立てるより、絵を見ながら置けるほうが速い。
+    直感で分かる作りにしたい、というのがこの道具の方針なので、ここもそれに合わせる。
+    指で置けない人のために、矢印キーでも同じことができるようにしてある。
+  */
+  const dragRef = useRef<{ id: number; x: number; y: number } | null>(null);
+  const movePlate = (dx: number, dy: number) =>
+    setPlate?.((p) => (p ? { ...p, x: p.x + dx, y: p.y + dy } : p));
+  const ratioOf = (el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 ? EXPORT_SIZE / rect.width : 1;
+  };
+  const onPlateDown = (e: React.PointerEvent) => {
+    if (!plate || !setPlate) return;
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    dragRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  };
+  const onPlateMove = (e: React.PointerEvent) => {
+    const d = dragRef.current;
+    if (!d || d.id !== e.pointerId) return;
+    const ratio = ratioOf(e.currentTarget as HTMLElement);
+    movePlate((e.clientX - d.x) * ratio, (e.clientY - d.y) * ratio);
+    dragRef.current = { id: d.id, x: e.clientX, y: e.clientY };
+  };
+  const onPlateUp = (e: React.PointerEvent) => {
+    if (dragRef.current?.id === e.pointerId) dragRef.current = null;
+  };
+  const onPlateKey = (e: React.KeyboardEvent) => {
+    if (!plate) return;
+    const step = e.shiftKey ? 40 : 8;
+    const go = (dx: number, dy: number) => {
+      e.preventDefault();
+      movePlate(dx * step, dy * step);
+    };
+    if (e.key === 'ArrowLeft') go(-1, 0);
+    else if (e.key === 'ArrowRight') go(1, 0);
+    else if (e.key === 'ArrowUp') go(0, -1);
+    else if (e.key === 'ArrowDown') go(0, 1);
+  };
 
   /** 焼きこむ置き場所。位置あわせの画面から来たものが優先 */
   const placement: Placement | undefined = framePlacement
@@ -187,6 +276,10 @@ export function FrameHandoff({
       ...(name ? { name } : {}),
       ...(got.hole ? { hole: got.hole } : {}),
       ...(placement ? { frame: placement } : {}),
+      /*
+        置き場所だけを渡す。**打った字は渡さない**（plateText のところに理由）。
+      */
+      ...(plate ? { plate } : {}),
       lock,
     };
     const out = embedRecipe(new Uint8Array(await got.blob.arrayBuffer()), recipe);
@@ -295,6 +388,12 @@ export function FrameHandoff({
             受け取った人の画面では、すきまの色・まるく切りぬく・かたむき・
             フレームの置き場所が<b>このまま</b>になります。
             写真の位置と大きさだけ、その人が決められます。
+            {plate && (
+              <>
+                {' '}
+                名前の欄も一緒に渡ります（<b>打つ字はその人が決めます</b>）。
+              </>
+            )}
           </>
         ) : (
           <>受け取った人が、位置も大きさも自由に決められます。</>
@@ -317,7 +416,19 @@ export function FrameHandoff({
             <span className="field__label">フレームの大きさ</span>
           </div>
           <div className="handoff-preview">
-            <canvas ref={previewRef} width={360} height={360} />
+            <canvas
+              ref={previewRef}
+              width={360}
+              height={360}
+              style={plate ? { touchAction: 'none', cursor: 'grab' } : undefined}
+              tabIndex={plate ? 0 : undefined}
+              aria-label={plate ? '名前の置き場所（指か矢印キーで動かせます）' : undefined}
+              onPointerDown={onPlateDown}
+              onPointerMove={onPlateMove}
+              onPointerUp={onPlateUp}
+              onPointerCancel={onPlateUp}
+              onKeyDown={onPlateKey}
+            />
           </div>
           <Slider
             label="大きさ"
@@ -331,8 +442,35 @@ export function FrameHandoff({
           <p className="field__note">
             受け取った人の画面で、フレームがこの大きさで出ます。
             暗いところは、まるく切りぬかれて消える部分です。
+            {plate && (
+              <>
+                <br />
+                <b>名前は、この見本の上で指で動かせます</b>（矢印キーでも動きます）。
+              </>
+            )}
           </p>
         </div>
+      )}
+
+      {/*
+        ネームプレート。
+
+        この画面には「位置をあわせる」が無いので、置き場所もここで決める。
+        上の見本の上で指で動かせるようにしてある。
+        つまみ（よこ・たて）を並べるほうが安いが、直感で分かる作りにしたい、
+        という方針の直後につまみを3本立てるのは、ちぐはぐになる。
+      */}
+      {lockOnShare && setPlate && (
+        <PlateFields
+          plate={plate}
+          setPlate={setPlate}
+          text={plateText}
+          setText={setPlateText}
+          /* この画面では穴がまだ分からない。輪のフレームなら、だいたいこのあたり */
+          startY={Math.round(EXPORT_SIZE * 0.3)}
+          editable
+          withSize
+        />
       )}
 
       {lockOnShare && (

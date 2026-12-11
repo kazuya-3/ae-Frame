@@ -19,7 +19,7 @@ import {
 } from './lib/sound';
 import { autoCropToSubject } from './lib/cutout';
 import { findHole, type Hole } from './lib/hole';
-import { readRecipe, type Placement, type RecipeLock } from './lib/recipe';
+import { readRecipe, type Placement, type Plate, type RecipeLock } from './lib/recipe';
 import { CutoutStudio } from './components/CutoutStudio';
 import { ComposeStudio } from './components/ComposeStudio';
 import { Button, DropZone, Note, Sheet, Toggle } from './components/ui';
@@ -76,6 +76,13 @@ export default function App({ active = true }: { active?: boolean }) {
   const [frameName, setFrameName] = useState('');
   /** 配った人が決めたフレームの置き場所。無ければ contain のまま */
   const [framePlacement, setFramePlacement] = useState<Placement | null>(null);
+  /*
+    配った人が決めた、名前を置くところ。無ければ名前の欄を出さない。
+
+    知らない鍵は黙って無視される形にしてあるので、この仕組みより前に配られた
+    フレームでは null になる。名前が出ないだけで、フレームは開く。
+  */
+  const [givenPlate, setGivenPlate] = useState<Plate | null>(null);
   /*
     もらったフレームの**元のバイト列**。
 
@@ -185,6 +192,7 @@ export default function App({ active = true }: { active?: boolean }) {
     setHole(recipe?.hole ?? findHole(bitmapToImageData(bmp)));
     setLock(recipe?.lock ?? null);
     setFramePlacement(recipe?.frame ?? null);
+    setGivenPlate(recipe?.plate ?? null);
     setFrameName(recipe?.name ?? '');
     setFrameKept(false);
     setFrameSource(null);
@@ -287,6 +295,7 @@ export default function App({ active = true }: { active?: boolean }) {
     setHole(findHole(result));
     setLock(null);
     setFramePlacement(null);
+    setGivenPlate(null);
     setFrameName('');
     // 切りぬいたばかりのものは、まだ覚えていない
     setFrameKept(false);
@@ -313,6 +322,7 @@ export default function App({ active = true }: { active?: boolean }) {
       // 置きかたごと覚えてあったなら、それも一緒に戻す
       setLock(keptRecipe?.lock ?? null);
       setFramePlacement(keptRecipe?.frame ?? null);
+      setGivenPlate(keptRecipe?.plate ?? null);
       setFrameName(keptRecipe?.name ?? '');
       setFrameKept(true);
       /*
@@ -375,6 +385,7 @@ export default function App({ active = true }: { active?: boolean }) {
     setLock(null);
     setFromLink(false);
     setFramePlacement(null);
+    setGivenPlate(null);
     setFrameName('');
     setFrameKept(false);
     setError(null);
@@ -672,6 +683,7 @@ export default function App({ active = true }: { active?: boolean }) {
             hole={hole}
             lock={lock}
             framePlacement={framePlacement}
+            givenPlate={givenPlate}
             fromLink={fromLink}
             frameName={frameName}
             active={step === 3}

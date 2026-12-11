@@ -1109,6 +1109,349 @@ try {
     }
   }
 
+  /*
+    名前を入れる場所を、フレームと一緒に配る。
+
+    ── 何のためのものか ──
+
+    配る人は「ここに名前を置く」とだけ決めて、**打つ字はもらった人が決める**。
+    アイコンも配れて、もらった人は自分の名前で使える。
+
+    線の引きかたは写真のかたちと同じ。
+
+      置き場所・字体・色 … フレームの絵の一部 → 配る人
+      名前の文字そのもの … その人の名前       → もらった人
+
+    もらった人が動かせたらそろわない。もらった人が打てなかったら意味が無い。
+
+    ── 読みかた ──
+
+    字の色を「金」にして配る。写真（photo-mark）は青と赤しか持たず、
+    フレーム（neon）も金を持たないので、**金の画素＝名前の字**と言い切れる。
+    その重心と左右の幅を数えれば、どこに・どれだけの大きさで出たかが分かる。
+  */
+  console.log('\n■ 名前を入れる場所を配る');
+  {
+    /** 金の字（名前）が、画面のどこに・どれだけ出ているか */
+    const goldOf = (page) =>
+      page.evaluate(() => {
+        const c = document.querySelector('.stage canvas');
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let n = 0;
+        let sy = 0;
+        let minx = 1e9;
+        let maxx = -1;
+        for (let y = 0; y < c.height; y++) {
+          for (let x = 0; x < c.width; x++) {
+            const i = (y * c.width + x) * 4;
+            // #f0c66b（金）。写真の赤・青ともフレームの色とも重ならない
+            if (d[i] > 190 && d[i + 1] > 150 && d[i + 1] < 230 && d[i + 2] < 150 && d[i + 3] > 200) {
+              n++;
+              sy += y;
+              if (x < minx) minx = x;
+              if (x > maxx) maxx = x;
+            }
+          }
+        }
+        return { n, cy: n ? sy / n / c.height : null, span: n ? (maxx - minx) / c.width : 0 };
+      });
+
+    /*
+      配る人。名前の欄をつけ、金にして、`up` ぶんだけ上へ動かしてから渡す。
+
+      上へ動かすのは矢印キー。指で引くこともできるが、キーなら
+      1回あたり 20px（Shift を押しながら）と決まっているので、
+      **どれだけ動いたか**を数字で比べられる。
+    */
+    const give = async (up) => {
+      const { page } = await openFrame(browser, 'neon.png', 'photo-mark.png');
+      await page.getByRole('button', { name: /これでOK/ }).click();
+      await page.waitForTimeout(1300);
+      // もらった人の画面と条件をそろえる（写真のかたち・まるく切りぬく）
+      await page.getByRole('button', { name: /まるく切りぬく/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole('button', { name: 'まる', exact: true }).click();
+      await page.waitForTimeout(250);
+
+      await page.getByRole('button', { name: /名前の欄はつけない/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByLabel('見本の名前').fill('なまえ');
+      // 字体を取りにいくので、間に合うまで待つ
+      await page.waitForTimeout(1800);
+      await page
+        .getByRole('group', { name: '字の色' })
+        .getByRole('button', { name: '金' })
+        .click();
+      await page.waitForTimeout(300);
+
+      if (up) {
+        await page.getByRole('button', { name: '名前', exact: true }).click();
+        await page.waitForTimeout(200);
+        await page.locator('.stage').focus();
+        for (let i = 0; i < up; i++) await page.keyboard.press('Shift+ArrowUp');
+        await page.waitForTimeout(400);
+      }
+      const mine = await goldOf(page);
+
+      await page.getByRole('button', { name: /みんなの見た目をそろえる/ }).click();
+      await page.waitForTimeout(300);
+
+      const dir = mkdtempSync(join(tmpdir(), 'aeframe-'));
+      const dl = page.waitForEvent('download', { timeout: 20000 }).catch(() => null);
+      await page
+        .getByRole('button', { name: /とうめいにしたフレームだけを保存する|^保存する$/ })
+        .click();
+      const got = await dl;
+      let file = null;
+      if (got) {
+        file = join(dir, got.suggestedFilename());
+        await got.saveAs(file);
+      }
+      // 配る人自身の仕上がり。もらった人のものと1バイト比べる相手になる
+      const dl2 = page.waitForEvent('download', { timeout: 20000 }).catch(() => null);
+      await page.getByRole('button', { name: /画像をほぞんする/ }).click();
+      const got2 = await dl2;
+      let icon = null;
+      if (got2) {
+        icon = join(dir, 'icon-' + got2.suggestedFilename());
+        await got2.saveAs(icon);
+      }
+      await page.close();
+      return { file, icon, mine };
+    };
+
+    /** もらった人。打った名前が `name`（空なら打たない） */
+    const take = async (framePath, name, opts = {}) => {
+      const page = await browser.newPage({ viewport: PHONE });
+      await page.route('**huggingface.co/**', (r) => r.abort());
+      await page.route('**cdn.jsdelivr.net/**', (r) => r.abort());
+      if (opts.noFont) {
+        // 字体を取りにいけない端末（圏外・遮断）を作る
+        await page.route('**fonts.googleapis.com/**', (r) => r.abort());
+        await page.route('**fonts.gstatic.com/**', (r) => r.abort());
+      }
+      await page.goto(BASE, { waitUntil: 'networkidle' });
+      await page
+        .getByRole('button', { name: 'はじめる' })
+        .click()
+        .catch(() => {});
+      await page.setInputFiles('input[type=file]', join(FIXTURES, 'photo-mark.png'));
+      await page.waitForTimeout(600);
+      await page.getByRole('button', { name: /つぎへ：フレームをえらぶ/ }).click();
+      await page.waitForTimeout(400);
+      await page.setInputFiles('input[type=file]', framePath);
+      await page.waitForTimeout(2600);
+
+      const box = page.getByLabel('名前', { exact: true });
+      const before = {
+        hasBox: await box.count(),
+        typed: (await box.count()) ? await box.inputValue() : null,
+        gold: await goldOf(page),
+        canMove: await page.getByRole('button', { name: '名前', exact: true }).count(),
+        canSize: await page.getByText('名前の大きさ').count(),
+        canFont: await page.getByText('字体').count(),
+      };
+      /*
+        欄が無いときは打たない。
+
+        ここで待ってしまうと、**名前の場所が渡っていないときに検証ごと落ちる**。
+        落ちるのと「落ちたことを報告する」のは別で、報告されないと
+        どの検査が何を見張っているのか分からなくなる。
+      */
+      if (name && before.hasBox) {
+        await box.fill(name);
+        await page.waitForTimeout(2200);
+      }
+      const gold = await goldOf(page);
+      const save = page.getByRole('button', { name: /画像をほぞんする/ });
+      const blocked = await save.isDisabled();
+      const warned = await page.getByText(/名前の字体を読み込んでいます/).count();
+
+      let icon = null;
+      if (!blocked) {
+        const dl = page.waitForEvent('download', { timeout: 20000 }).catch(() => null);
+        await save.click();
+        const got = await dl;
+        if (got) {
+          icon = join(mkdtempSync(join(tmpdir(), 'aeframe-')), got.suggestedFilename());
+          await got.saveAs(icon);
+        }
+      }
+      await page.close();
+      return { before, gold, blocked, warned, icon };
+    };
+
+    const low = await give(0);
+    check('名前の場所をつけたフレームを配れた', !!low.file && !!low.icon);
+    check(
+      '配る人の画面に、見本の名前が金で出ている',
+      low.mine.n > 100,
+      `金の画素 ${low.mine.n}`,
+    );
+
+    const got = await take(low.file, 'なまえ');
+
+    /*
+      5.2 の落とし穴。
+
+      配る人は置き場所を決めるために見本の字を打つ。それは下書きであって、
+      その人の名前ですらない。**下書きの字が他人のアイコンに入る**のは、
+      いちばん恥ずかしい壊れかた。何も打たなければ、何も出さない。
+    */
+    check('もらった人に、名前の欄が出る', got.before.hasBox === 1);
+    check(
+      '配る人が打った見本の字は、もらった人に渡らない',
+      got.before.typed === '' && got.before.gold.n === 0,
+      `欄の中「${got.before.typed}」／金の画素 ${got.before.gold.n}`,
+    );
+
+    /*
+      置き場所はフレームの絵の一部。動かされるとそろわない。
+      もらった人に出すのは**打つところだけ**。
+    */
+    check(
+      'もらった人は、名前の置き場所も字体も変えられない',
+      got.before.canMove === 0 && got.before.canSize === 0 && got.before.canFont === 0,
+      `うごかす ${got.before.canMove} / 大きさ ${got.before.canSize} / 字体 ${got.before.canFont}`,
+    );
+
+    check('打った名前が、もらった人の絵に出る', got.gold.n > 100, `金の画素 ${got.gold.n}`);
+
+    /* 配る前に決めた場所が、もらった人の絵に出ているか */
+    // 14回 × 20px = 280px。書き出し 1080px の 0.26 ぶん上がる
+    const high = await give(14);
+    const gotHigh = await take(high.file, 'なまえ');
+    const moved =
+      got.gold.cy !== null &&
+      gotHigh.gold.cy !== null &&
+      got.gold.cy - gotHigh.gold.cy > 0.15;
+    check(
+      '配る前に決めた名前の場所が、もらった人の絵に出ている',
+      moved,
+      moved
+        ? `下に置いた版 ${got.gold.cy.toFixed(3)} ／ 上げた版 ${gotHigh.gold.cy.toFixed(3)}`
+        : '同じ高さに出ている',
+    );
+
+    /*
+      長い名前。
+
+      名前の長さは人それぞれで、こちらから「短くしてください」とは言えない。
+      切り落とすと、長い名前の人だけ**自分の名前が欠けた絵**を持たされる。
+      だから、はみ出したら字のほうを縮める。
+    */
+    const longName = await take(low.file, 'とてもながいなまえですよこれは');
+    // 入る幅は 559px（書き出し 1080px のうち 0.52）。少しの余裕を見て測る
+    check(
+      '長い名前でも、入る幅からはみ出さない',
+      longName.gold.n > 50 && longName.gold.span < 0.56,
+      `字の幅 ${(longName.gold.span * 1080).toFixed(0)}px / 入る幅 559px`,
+    );
+
+    /*
+      5.1 の落とし穴。
+
+      canvas の fillText は、字体がまだ無くても**黙って代わりの字体で描く**。
+      例外も出ない。画面では間に合って見えることさえある。それでも
+      **保存した PNG だけ字体が違う**ということが起きて、しかも気づけない。
+
+      だから間に合うまで保存させない。止めるだけでは意味が分からないので、
+      理由も一緒に出ているかを見る。
+    */
+    const offline = await take(low.file, 'なまえ', { noFont: true });
+    check(
+      '字体を取りにいけないあいだは、保存させない',
+      offline.blocked && offline.warned >= 1,
+      offline.blocked ? `案内 ${offline.warned} か所` : '保存できてしまう',
+    );
+
+    /*
+      往復の一致。ここが「そろう」の定義そのもの。
+
+      両側で同じ名前を打てば、**1バイト違わない**はず。
+      置き場所・大きさ・字体・色・ふちどりのどれか1つでも渡っていなければ落ちる。
+    */
+    const same =
+      !!got.icon &&
+      !!low.icon &&
+      Buffer.compare(readFileSync(got.icon), readFileSync(low.icon)) === 0;
+    check(
+      '同じ名前を打てば、配る人ともらう人の仕上がりが一致する',
+      same,
+      same ? '1バイト違わない' : 'ちがう',
+    );
+
+    /*
+      配るだけの人は、背景をけした画面から配る。
+      そこには位置あわせの絵が無いので、**見本の上で**置き場所を決める。
+    */
+    {
+      const page = await browser.newPage({ viewport: PHONE });
+      await page.route('**huggingface.co/**', (r) => r.abort());
+      await page.route('**cdn.jsdelivr.net/**', (r) => r.abort());
+      await page.goto(BASE, { waitUntil: 'networkidle' });
+      await page
+        .getByRole('button', { name: 'はじめる' })
+        .click()
+        .catch(() => {});
+      await page.getByRole('button', { name: /フレームを作って、みんなに配る/ }).click();
+      await page.waitForTimeout(400);
+      await page.setInputFiles('input[type=file]', join(FIXTURES, 'neon.png'));
+      await page.waitForTimeout(4000);
+      await page.getByRole('button', { name: /みんなの見た目をそろえる/ }).click();
+      await page.waitForTimeout(400);
+      await page.getByRole('button', { name: /名前の欄はつけない/ }).click();
+      await page.waitForTimeout(300);
+      await page.getByLabel('見本の名前').fill('なまえ');
+      await page.waitForTimeout(1800);
+      await page
+        .getByRole('group', { name: '字の色' })
+        .getByRole('button', { name: '金' })
+        .click();
+      await page.waitForTimeout(400);
+
+      const seen = () =>
+        page.evaluate(() => {
+          const c = document.querySelector('.handoff-preview canvas');
+          const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+          let n = 0;
+          let sy = 0;
+          for (let y = 0; y < c.height; y++) {
+            for (let x = 0; x < c.width; x++) {
+              const i = (y * c.width + x) * 4;
+              if (d[i] > 190 && d[i + 1] > 150 && d[i + 1] < 230 && d[i + 2] < 150 && d[i + 3] > 200) {
+                n++;
+                sy += y;
+              }
+            }
+          }
+          return { n, cy: n ? sy / n / c.height : null };
+        });
+
+      const first = await seen();
+      check(
+        '背景をけした画面でも、名前が見本に出る',
+        first.n > 100,
+        `金の画素 ${first.n}`,
+      );
+
+      await page.locator('.handoff-preview canvas').focus();
+      for (let i = 0; i < 6; i++) await page.keyboard.press('Shift+ArrowUp');
+      await page.waitForTimeout(500);
+      const after = await seen();
+      const lifted =
+        first.cy !== null && after.cy !== null && first.cy - after.cy > 0.15;
+      check(
+        '背景をけした画面でも、名前の置き場所を決められる',
+        lifted,
+        lifted
+          ? `${first.cy.toFixed(3)} → ${after.cy.toFixed(3)}`
+          : '動かしても同じところに出る',
+      );
+      await page.close();
+    }
+  }
+
   console.log('\n■ 穴がまん中に無いフレーム');
   {
     const { page } = await openFrame(browser, 'offset-hole.png', 'photo-mark.png');
