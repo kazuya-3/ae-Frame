@@ -150,6 +150,32 @@ export function drawPlate(
   const over = ctx.measureText(name).width / (plate.width * k);
   if (over > 1) ctx.scale(1 / over, 1 / over);
 
+  /*
+    字の下にしく板。
+
+    縮めたあとに描く。こうすると板も字と同じだけ縮むので、
+    長い名前でも板からはみ出さない。
+
+    **幅は字に合わせる。** `plate.width`（入る幅）に合わせると、
+    短い名前のときに板だけが長く残って、間の抜けた帯になる。
+    名前の長さは人それぞれなので、板のほうが合わせる。
+
+    すき通らせるのは、下の絵を完全に隠さないため。アイコンフレームの
+    飾りは板の下まで続いていることが多く、真っ黒で抜くと切り貼りに見える。
+  */
+  if (plate.board && plate.board !== 'none') {
+    const bw = ctx.measureText(name).width + plate.size * k * 0.9;
+    const bh = plate.size * k * 1.5;
+    ctx.fillStyle = plate.board === 'dark' ? 'rgba(17,17,20,0.72)' : 'rgba(255,255,255,0.84)';
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(-bw / 2, -bh / 2, bw, bh, bh / 2);
+    } else {
+      ctx.rect(-bw / 2, -bh / 2, bw, bh);
+    }
+    ctx.fill();
+  }
+
   if (plate.edge !== 'none') {
     ctx.lineWidth = (plate.size * k) / 7;
     ctx.strokeStyle = plate.edge === 'white' ? '#ffffff' : '#111114';
@@ -177,6 +203,7 @@ export function startPlate(holeBottom: number): Plate {
     size: PLATE_BASE_SIZE,
     width: 560,
     font: 'round',
+    board: 'none',
     color: '#ffffff',
     edge: 'black',
   };

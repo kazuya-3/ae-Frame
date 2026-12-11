@@ -1157,13 +1157,31 @@ try {
       });
 
     /*
+      黒い「したじき」が出ているか。
+
+      写真（photo-mark）は青と赤しか持たず、すきまの色は白。
+      フレーム（neon）に暗いところはあるが、**同じフレーム・同じ名前**で
+      したじき有り／無しを比べるので、増えたぶんが板そのものになる。
+    */
+    const darkOf = (page) =>
+      page.evaluate(() => {
+        const c = document.querySelector('.stage canvas');
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let n = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i + 3] > 200 && d[i] < 90 && d[i + 1] < 90 && d[i + 2] < 95) n++;
+        }
+        return n;
+      });
+
+    /*
       配る人。名前の欄をつけ、金にして、`up` ぶんだけ上へ動かしてから渡す。
 
       上へ動かすのは矢印キー。指で引くこともできるが、キーなら
       1回あたり 20px（Shift を押しながら）と決まっているので、
       **どれだけ動いたか**を数字で比べられる。
     */
-    const give = async (up) => {
+    const give = async (up, opts = {}) => {
       const { page } = await openFrame(browser, 'neon.png', 'photo-mark.png');
       await page.getByRole('button', { name: /これでOK/ }).click();
       await page.waitForTimeout(1300);
@@ -1183,6 +1201,14 @@ try {
         .getByRole('button', { name: '金' })
         .click();
       await page.waitForTimeout(300);
+
+      if (opts.board) {
+        await page
+          .getByRole('group', { name: '名前のしたじき' })
+          .getByRole('button', { name: opts.board, exact: true })
+          .click();
+        await page.waitForTimeout(300);
+      }
 
       if (up) {
         await page.getByRole('button', { name: '名前', exact: true }).click();
@@ -1250,6 +1276,7 @@ try {
         canMove: await page.getByRole('button', { name: '名前', exact: true }).count(),
         canSize: await page.getByText('名前の大きさ').count(),
         canFont: await page.getByText('字体').count(),
+        canBoard: await page.getByText('名前のしたじき').count(),
       };
       /*
         欄が無いときは打たない。
@@ -1263,6 +1290,7 @@ try {
         await page.waitForTimeout(2200);
       }
       const gold = await goldOf(page);
+      const dark = await darkOf(page);
       const save = page.getByRole('button', { name: /画像をほぞんする/ });
       const blocked = await save.isDisabled();
       const warned = await page.getByText(/名前の字体を読み込んでいます/).count();
@@ -1278,7 +1306,7 @@ try {
         }
       }
       await page.close();
-      return { before, gold, blocked, warned, icon };
+      return { before, gold, dark, blocked, warned, icon };
     };
 
     const low = await give(0);
@@ -1311,8 +1339,11 @@ try {
     */
     check(
       'もらった人は、名前の置き場所も字体も変えられない',
-      got.before.canMove === 0 && got.before.canSize === 0 && got.before.canFont === 0,
-      `うごかす ${got.before.canMove} / 大きさ ${got.before.canSize} / 字体 ${got.before.canFont}`,
+      got.before.canMove === 0 &&
+        got.before.canSize === 0 &&
+        got.before.canFont === 0 &&
+        got.before.canBoard === 0,
+      `うごかす ${got.before.canMove} / 大きさ ${got.before.canSize} / 字体 ${got.before.canFont} / したじき ${got.before.canBoard}`,
     );
 
     check('打った名前が、もらった人の絵に出る', got.gold.n > 100, `金の画素 ${got.gold.n}`);
@@ -1449,6 +1480,91 @@ try {
           : '動かしても同じところに出る',
       );
       await page.close();
+    }
+
+    /*
+      5.3 の落とし穴。「動かせない」ように見えていた。
+
+      置き場所を動かす手は最初からあった（指で引く・±・まわす）。
+      ただし **うごかす相手を「名前」に切り替えてから**で、その切り替えは
+      つまみの並びのずっと上にある。名前の欄をつけたところから 500px ほど離れていて、
+      画面には入らない。だから「名前は動かないもの」に見えた。
+
+      直したのは、欄をつけた**その瞬間に相手を名前へ移す**こと。
+      つけたばかりの人がやりたいのは、まずその置き場所を決めることなので。
+
+      見張るのは2つ。相手が名前に移っていること。そして、
+      **何も押さずにそのまま引けば名前が動く**こと。
+      片方だけでは足りない。移っていても引いて動かなければ同じこと。
+    */
+    {
+      const { page } = await openFrame(browser, 'neon.png', 'photo-mark.png');
+      await page.getByRole('button', { name: /これでOK/ }).click();
+      await page.waitForTimeout(1300);
+      await page.getByRole('button', { name: /まるく切りぬく/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole('button', { name: 'まる', exact: true }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole('button', { name: /名前の欄はつけない/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByLabel('見本の名前').fill('なまえ');
+      await page.waitForTimeout(1800);
+      await page
+        .getByRole('group', { name: '字の色' })
+        .getByRole('button', { name: '金' })
+        .click();
+      await page.waitForTimeout(400);
+
+      const picked = await page
+        .getByRole('group', { name: 'うごかすもの' })
+        .getByRole('button', { name: '名前', exact: true })
+        .getAttribute('aria-pressed');
+      check(
+        '名前の欄をつけると、うごかす相手が名前になる',
+        picked === 'true',
+        `えらばれているもの：${picked === 'true' ? '名前' : '名前ではない'}`,
+      );
+
+      const before = await goldOf(page);
+      const box = await page.locator('.stage').boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.2, { steps: 10 });
+      await page.mouse.up();
+      await page.waitForTimeout(400);
+      const after = await goldOf(page);
+      const dragged =
+        before.cy !== null && after.cy !== null && before.cy - after.cy > 0.1;
+      check(
+        'そのまま指で引けば、名前が動く',
+        dragged,
+        dragged
+          ? `${before.cy.toFixed(3)} → ${after.cy.toFixed(3)}`
+          : '引いても同じところに出る',
+      );
+      await page.close();
+    }
+
+    /*
+      名前のしたじき。
+
+      帯の無いフレームに白い字を置くと、明るい写真の上では**ほとんど読めない**。
+      ふちどりだけでは足りないので、字の下に板を敷けるようにした。
+      板も置き場所と同じく「フレームの絵の一部」なので、配る人が決めて渡る側。
+
+      同じフレーム・同じ名前で、板の有る版と無い版の暗い画素を比べる。
+      増えたぶんが板。渡っていなければ、1画素も増えない（描く中身は同じなので）。
+      板の端は丸い切りぬきの外へ出るぶんが落ちるので、数はさほど大きくならない。
+    */
+    {
+      const boarded = await give(0, { board: '黒い板' });
+      const gotBoard = await take(boarded.file, 'なまえ');
+      const grew = gotBoard.dark - got.dark;
+      check(
+        'したじきを黒にして配ると、もらった人の絵にも板が出る',
+        !!boarded.file && grew > 500,
+        `暗い画素 ${got.dark} → ${gotBoard.dark}（+${grew}）`,
+      );
     }
   }
 

@@ -45,6 +45,11 @@ export function PlateFields({
   withSize = false,
   /** 字体が間に合っていないあいだ、その理由をここに出す */
   waiting = false,
+  /**
+   * 「名前をうごかす」状態に切り替える。
+   * 絵の上で置き場所を決められる画面だけが渡してくる。
+   */
+  onMove,
 }: {
   plate: Plate | null;
   setPlate: Dispatch<SetStateAction<Plate | null>>;
@@ -55,6 +60,7 @@ export function PlateFields({
   editable: boolean;
   withSize?: boolean;
   waiting?: boolean;
+  onMove?: () => void;
 }) {
   /*
     もらった人の画面。
@@ -126,6 +132,28 @@ export function PlateFields({
             置き場所を決めるための<b>見本</b>です。この字は<b>渡りません</b>。
             受け取った人が何も打たなければ、何も出ません。
           </p>
+          {/*
+            ── 動かせることが分からなかった ──
+
+            置き場所を決める道具（うごかすもの → 名前）は、画面のずっと上に在る。
+            名前をつけたところからは 500px ほど離れていて、つながりが見えない。
+            実際「名前の位置が動かせないように見える」と言われた。
+
+            **押すところは増やさない。**つけた時点で「名前をうごかす」状態に
+            切り替わるようにして、ここにはそう書くだけにする。
+            絵は上に貼り付いたままなので、そのまま指で動かせる。
+          */}
+          {onMove && (
+            <p className="field__note">
+              <b>置き場所は、上の絵を指でうごかして決めます。</b>
+              いま絵をさわると、名前が動きます（絵の中の札にも出ています）。
+              <br />
+              写真のほうを動かしたくなったら、上の「うごかすもの」で<b>写真</b>に戻してください。
+              <button type="button" className="link-quiet" onClick={onMove}>
+                名前をうごかす状態にする
+              </button>
+            </p>
+          )}
 
           {withSize && (
             <Slider
@@ -143,6 +171,32 @@ export function PlateFields({
               format={(v) => `${v}%`}
             />
           )}
+
+          {/*
+            字の下にしく板。
+
+            はじめ「板はフレームの絵に描いてあるので要らない」としていたが、
+            **帯の無いフレームを数に入れていなかった。**そういうフレームでは
+            字が絵の上に裸で乗って、どこに置いても読みにくい。
+            帯のあるフレームでは「なし」のまま（二重にならない）。
+          */}
+          <div className="field__row">
+            <span className="field__label">名前のしたじき</span>
+          </div>
+          <Segmented<NonNullable<Plate['board']>>
+            ariaLabel="名前のしたじき"
+            value={plate.board ?? 'none'}
+            onChange={(board) => setPlate((p) => (p ? { ...p, board } : p))}
+            options={[
+              { value: 'none', label: 'なし' },
+              { value: 'dark', label: '黒い板' },
+              { value: 'light', label: '白い板' },
+            ]}
+          />
+          <p className="field__note">
+            フレームに<b>名前を書く帯がもともと在る</b>なら「なし」。
+            無いフレームでは、板をしくと読めるようになります。
+          </p>
 
           <div className="field__row">
             <span className="field__label">字体</span>

@@ -440,12 +440,26 @@ export function ComposeStudio({
     });
 
   /*
-    名前の欄を外したら、指の相手も写真に戻す。
-    無くなったものを選んだままだと、指で動かしても何も起きない画面になる。
+    名前をつけたら、指の相手を名前にする。外したら写真に戻す。
+
+    ── なぜ自動で切り替えるのか ──
+
+    置き場所を決める道具（うごかすもの → 名前）は画面のずっと上にあって、
+    名前をつけるところからは 500px ほど離れている。つながりが見えないので、
+    **「名前の位置が動かせない」と受け取られた。**
+
+    押すところを増やすのではなく、つけた時点で切り替える。
+    絵は上に貼り付いたままなので、つけた直後にそのまま指で置ける。
+    絵の中の札にも「名前をうごかしています」と出るので、取り違えない。
+
+    もらった人（lock）では切り替えない。その人が動かせるものではないし、
+    大きさのつまみまで名前のものになってしまう。
   */
+  const hasPlate = plate !== null;
   useEffect(() => {
-    if (!plate) setTarget((cur) => (cur === 'plate' ? 'photo' : cur));
-  }, [plate]);
+    if (lock) return;
+    setTarget((cur) => (hasPlate ? 'plate' : cur === 'plate' ? 'photo' : cur));
+  }, [hasPlate, lock]);
 
   const t = target === 'frame' ? frameT : target === 'plate' ? plateT : photoT;
   const setT = target === 'frame' ? setFrameT : target === 'plate' ? setPlateT : setPhotoT;
@@ -1362,7 +1376,9 @@ export function ComposeStudio({
                 ? '切りぬく場所をあわせています'
                 : target === 'photo'
                   ? '写真をうごかしています'
-                  : 'フレームをうごかしています'}
+                  : target === 'plate'
+                    ? '名前をうごかしています'
+                    : 'フレームをうごかしています'}
             </span>
           )}
         </div>
@@ -1707,6 +1723,7 @@ export function ComposeStudio({
           startY={plateStartY}
           editable={!lock}
           waiting={!fontReady}
+          onMove={lock ? undefined : () => setTarget('plate')}
         />
 
         {(!lock || lock.gap === null) && (
