@@ -299,9 +299,24 @@ export default function App({ active = true }: { active?: boolean }) {
     setFrameName('');
     // 切りぬいたばかりのものは、まだ覚えていない
     setFrameKept(false);
-    setStep(3);
+    /*
+      行き先は、写真を持っているかどうかで変わる。
+
+      ── 白紙の画面を出していた ──
+
+      ここは `setStep(3)` と書いてあった。けれど3つめの画面は
+      **写真とフレームの両方が揃っているときだけ**描かれる（下の `canGo` と同じ条件）。
+      つまり**配りたいだけで来た人**（写真をえらばずに入った人）が
+      「これでOK！アイコンに重ねる」を押すと、3つめに進んだことになって、
+      **何も描かれない真っ白な画面**が出ていた。
+
+      工程の丸のほうは `canGo` で止めてあったので、ここだけが抜けていた。
+      写真が無いなら1つめへ送る。1つめには
+      「フレームが用意できました。あとは写真をえらぶだけです」が既に出る。
+    */
+    setStep(photo ? 3 : 1);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  }, [photo]);
 
   /** 覚えたフレームを呼び出して、背景けしを飛ばして位置あわせへ送る。 */
   const useKeptFrame = useCallback(async () => {
@@ -334,7 +349,8 @@ export default function App({ active = true }: { active?: boolean }) {
       setFrameFull(null);
       setAutoCropped(false);
       play('done');
-      setStep(3);
+      // 写真がまだ無い人は、3つめへ送ると白紙になる（handleCutoutDone と同じ話）
+      setStep(photo ? 3 : 1);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (e) {
       console.warn(e);
@@ -342,7 +358,7 @@ export default function App({ active = true }: { active?: boolean }) {
       setError('覚えていたフレームを読み出せませんでした。もう一度えらんでください。');
       play('error');
     }
-  }, []);
+  }, [photo]);
 
   /** 覚える／忘れる。押されるまで IndexedDB は開かない。 */
   const changeKeep = useCallback(

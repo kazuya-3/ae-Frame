@@ -3751,6 +3751,59 @@ try {
           'その場で渡せる（そろえるスイッチがある）',
           (await page.getByRole('button', { name: /みんなの見た目をそろえる/ }).count()) === 1,
         );
+
+        /*
+          「これでOK！アイコンに重ねる」を押したとき。
+
+          ── 白紙の画面を出していた ──
+
+          3つめの画面は**写真とフレームの両方が揃っているときだけ**描かれる。
+          なのに、この押しどころは写真の有無を見ずに3つめへ送っていた。
+          結果、**配りたいだけで来た人には、見出しも押すところも無い
+          真っ白な画面**が出ていた。進んだのに何も無い、というのは
+          行き止まりより悪い（壊れたと思われる）。
+
+          見るのは「白紙でないこと」そのもの。文言ではなく、
+          **押すところが画面にあるか**を数える。言いかたを変えても生き残る。
+        */
+        const done = page.getByRole('button', { name: /これでOK/ });
+        await done.click();
+        await page.waitForTimeout(1500);
+        const after = await page.evaluate(() => ({
+          cards: document.querySelectorAll('.card').length,
+          buttons: [...document.querySelectorAll('.card button, .card input[type=file]')].length,
+          text: (document.body.innerText || '').replace(/\s+/g, '').length,
+        }));
+        check(
+          'アイコンに重ねると言われて進んだ先が、白紙にならない',
+          after.cards >= 1 && after.buttons >= 1 && after.text > 150,
+          `カード ${after.cards} / 押すところ ${after.buttons} / 字数 ${after.text}`,
+        );
+        check(
+          '写真がまだ無い人は、写真をえらぶ画面へ送られる',
+          (await page.getByRole('heading', { name: /アイコンにする写真をえらぶ/ }).count()) === 1,
+        );
+        check(
+          'そこには、フレームがもう出来ていることが書いてある',
+          (await page.getByText(/あとは/).count()) >= 1 &&
+            (await page.getByText(/写真をえらぶだけ/).count()) >= 1,
+        );
+
+        /*
+          配る道へ戻れるか。
+
+          写真をえらぶ画面には、もう「フレームを作って、みんなに配る」は出ない
+          （フレームはもう在るので、出すと意味が通らない）。
+          戻る道は工程の丸の「2」。**けし直しにならずに**、
+          渡す道具のあるところへ帰れることを見る。
+        */
+        await page.getByRole('button', { name: /背景をけす/ }).click();
+        await page.waitForTimeout(800);
+        check(
+          '工程の丸から、渡す道具のところへ戻れる（けし直しにならない）',
+          (await page.getByRole('button', { name: /みんなの見た目をそろえる/ }).count()) === 1 &&
+            (await page.getByRole('heading', { name: /フレームの背景をけす/ }).count()) === 1,
+        );
       }
 
       await page.getByRole('button', { name: /みんなの見た目をそろえる/ }).click();
