@@ -1988,12 +1988,39 @@ export function ComposeStudio({
           </Note>
         )}
 
+        {/*
+          保存だけ、画面の下に貼り付ける（せまい画面のとき）。
+
+          ── なぜ ──
+
+          携帯でこの画面は 2857px あって、保存ボタンは 1876px のところに
+          立っていた。つまり**ゴールが画面の外にある**。触って、見て、
+          いいなと思ったところで、下まで送らないと保存できない。
+          そのうえ下には「つぎにどうする」が続くので、いちど行き過ぎると
+          戻ってくることになる。
+
+          ── 増やさない ──
+
+          貼り付けるのは**いまあるボタンそのもの**で、下にもう1つ
+          足すのではない。足すと、同じことをする強調色のボタンが
+          画面に2つ出る。目を引くものは1か所だけ、というのがこの道具の
+          決まり（styles.css の冒頭）。
+
+          ── 連れていかないもの ──
+
+          隣の控えめなボタン（ダウンロード／ほかのアプリに送る）は
+          連れていかない。2つ貼り付けると帯が倍の高さになって、
+          そのぶんつまみを動かす場所が削れる。下の帯は「いま押すところ」
+          1つだけを持つ。
+        */}
         {isIOS && canShare ? (
           <>
-            <Button variant="primary" onClick={saveToPhone} disabled={busy || !fontReady}>
-              <IconShare size={20} />
-              {busy ? '書き出しています…' : '写真アプリにほぞんする'}
-            </Button>
+            <div className="savebar">
+              <Button variant="primary" onClick={saveToPhone} disabled={busy || !fontReady}>
+                <IconShare size={20} />
+                {busy ? '書き出しています…' : '写真アプリにほぞんする'}
+              </Button>
+            </div>
             <Button variant="ghost" onClick={downloadNow} disabled={busy || !fontReady}>
               <IconDownload size={18} />
               ファイルとしてダウンロード
@@ -2001,10 +2028,12 @@ export function ComposeStudio({
           </>
         ) : (
           <>
-            <Button variant="primary" onClick={downloadNow} disabled={busy || !fontReady}>
-              <IconDownload size={20} />
-              {busy ? '書き出しています…' : '画像をほぞんする'}
-            </Button>
+            <div className="savebar">
+              <Button variant="primary" onClick={downloadNow} disabled={busy || !fontReady}>
+                <IconDownload size={20} />
+                {busy ? '書き出しています…' : '画像をほぞんする'}
+              </Button>
+            </div>
             {canShare && (
               <Button variant="ghost" onClick={saveToPhone} disabled={busy || !fontReady}>
                 <IconShare size={18} />

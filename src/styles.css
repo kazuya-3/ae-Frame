@@ -282,6 +282,29 @@ p {
   }
 }
 
+/*
+  3つめの画面のカードだけは、動かさずに出す（透明度だけ）。
+
+  ── なぜここだけ別あつかいか ──
+
+  transform が掛かっている要素は、その中の position: fixed の**基準になる**。
+  画面ではなく、その箱に貼り付く。しかも animation の fill は終わったあとも
+  効き続けるので、10px 上がるだけの飾りが**ずっと基準を奪ったまま**になる。
+
+  実際それで、下に貼り付けたはずの保存の帯が画面の外（カードの下端）に
+  行ってしまった。飾りを1つ減らすほうが、原因の分かりにくい貼り付きを
+  抱えるより安い。消えるのは 10px ぶんの動きだけで、出かたは変わらない。
+*/
+@keyframes card-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.card--studio {
+  animation-name: card-fade;
+}
+
 .card__head {
   display: flex;
   align-items: center;
@@ -1353,6 +1376,88 @@ input[type='range']:active::-webkit-slider-thumb {
 
 .spacer {
   height: 4px;
+}
+
+/*
+  保存ボタンを、画面の下に貼り付ける。
+
+  ── なぜ ──
+
+  携帯でこの画面は 2857px あって、保存ボタンは 1876px のところに立っていた。
+  触って、見て、いいなと思ったところで、下まで送らないと保存できない。
+  **ゴールが画面の外にある**という作りだった。
+
+  ── sticky ではなく fixed ──
+
+  はじめ position: sticky; bottom: 0 で書いた。動かしてみたら逆だった。
+  bottom の sticky は「本来の場所を**通り過ぎたあと**、下に留まる」もので、
+  通り過ぎるまでは画面に出てこない。保存ボタンは下から 1/3 のところに
+  立っているので、**いちばん触っている上 2/3 のあいだ、ずっと居ない。**
+  直したかったのはまさにそこだった。
+
+  だから fixed にする。画面を開いた瞬間から、ずっと下にいる。
+
+  ── 増やさない ──
+
+  貼り付けるのは**いまあるボタンそのもの**で、下にもう1つ足していない。
+  足すと、同じことをする強調色のボタンが画面に2つ出る。
+  目を引くものは1か所だけ、というのがこの道具の決まり（冒頭）。
+
+  ── 下に隠れるものを作らない ──
+
+  fixed は場所を取らないので、ページのいちばん下がこの帯の裏に入る。
+  そこには「このツールを人に知らせる」が居る。届かないものを作らないよう、
+  3つめの画面のあいだだけ .app の下に帯のぶんの余白を足す（.app--savebar）。
+*/
+.savebar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  /* 台（20）より上、ヘッダー（30）とシート（50）より下 */
+  z-index: 25;
+  display: flex;
+  justify-content: center;
+  background: var(--paper-2);
+  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+  border-top: var(--lw) solid var(--line);
+}
+
+/* 本文の列と同じ幅までにそろえる。広い画面でボタンだけ伸びないように */
+.savebar > .btn {
+  width: 100%;
+  max-width: var(--page);
+}
+
+/* 帯のぶん、ページの下に余白を足す（3つめの画面のあいだだけ） */
+.app--savebar {
+  padding-bottom: calc(100px + env(safe-area-inset-bottom));
+}
+
+/*
+  広い画面では貼り付けない。
+
+  2列にすると、つまみは右の列に入って画面はぐっと短くなる（2678→1967px）。
+  保存ボタンははじめから見えているので、貼り付ける理由が無い。
+  理由の無い帯は、場所を取るだけになる。
+*/
+@media (min-width: 1000px) {
+  .savebar {
+    position: static;
+    z-index: auto;
+    display: block;
+    background: none;
+    padding: 0;
+    border-top: 0;
+  }
+
+  .savebar > .btn {
+    max-width: none;
+  }
+
+  .app--savebar {
+    padding-bottom: calc(28px + env(safe-area-inset-bottom));
+  }
 }
 
 .footer {

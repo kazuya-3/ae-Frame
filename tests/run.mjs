@@ -4103,10 +4103,23 @@ try {
         d = dock.getBoundingClientRect();
         r = field.getBoundingClientRect();
         const s = document.querySelector('.stage').getBoundingClientRect();
+        /*
+          下の床は、画面の下ではなく**貼り付いた保存の帯の上**。
+
+          帯は画面に貼り付いているので、その裏に入ったつまみは
+          画面の中にあっても触れない。画面の下を床にして数えると、
+          **帯の裏に隠れたつまみを「収まっている」と読んでしまう。**
+          貼り付いていないとき（広い画面）は、今までどおり画面の下。
+        */
+        const bar = document.querySelector('.savebar');
+        const floor =
+          bar && getComputedStyle(bar).position === 'fixed'
+            ? bar.getBoundingClientRect().top
+            : innerHeight;
         return {
-          knob: r.top >= d.bottom - 1 && r.bottom <= innerHeight + 1,
-          preview: s.top >= -1 && s.bottom <= innerHeight + 1,
-          spare: Math.round(innerHeight - d.bottom - r.height),
+          knob: r.top >= d.bottom - 1 && r.bottom <= floor + 1,
+          preview: s.top >= -1 && s.bottom <= floor + 1,
+          spare: Math.round(floor - d.bottom - r.height),
         };
       });
 
@@ -4114,6 +4127,166 @@ try {
       check(`${name}：そのときプレビューも全部見えている`, fit.preview);
       await page.close();
     }
+  }
+
+  /*
+    ■ 保存ボタンを、下に貼り付ける
+
+    ── なぜ ──
+
+    携帯でこの画面は 2861px あって、保存ボタンは下から 1/3 のところに
+    立っていた。触って、見て、いいなと思ったところで、下まで送らないと
+    保存できない。**ゴールが画面の外にある**という作りだった。
+
+    ── 最初 sticky で書いて、逆だった ──
+
+    position: sticky; bottom: 0 は「本来の場所を**通り過ぎたあと**、下に
+    留まる」もので、通り過ぎるまでは出てこない。いちばん触っている
+    上 2/3 のあいだ、ずっと居ない。直したかったのはそこだった。
+    実測しなければ「貼り付けた」と言って終わっていた。
+
+    ── 何を見張るか ──
+
+    1. 開いた瞬間から、画面の中にいること。送らなくても押せること。
+       「画面の中にいる」だけでは足りない。**帯の上に何かが被っていても
+       座標は画面の中**なので、その点を押したとき本当にボタンが
+       受け取るかまで見る。
+    2. どこまで送っても、居つづけること。
+    3. 居つづけるかわりに、**ページの最後を隠さないこと**。
+       いちばん下には「このツールを人に知らせる」が居る。
+       貼り付けたせいで届かないものを作ったら、直した意味が無い。
+    4. 増えていないこと。強調色のボタンは画面に1つだけ。
+       下に足すのではなく、いまあるボタンを動かしている。
+    5. 広い画面では貼り付けないこと。2列にすると画面が短くなるので
+       （2678→1967px）貼り付ける理由が無い。場所を取るだけになる。
+  */
+  console.log('\n■ 保存ボタンを、下に貼り付ける');
+  {
+    const measure = (page) =>
+      page.evaluate(() => {
+        const bar = document.querySelector('.savebar');
+        if (!bar) return null;
+        const btn = bar.querySelector('.btn');
+        const b = btn.getBoundingClientRect();
+        const barTop = bar.getBoundingClientRect().top;
+        /*
+          その点を押したら、ほんとうにボタンが受け取るか。
+          座標が画面の中にあることと、押せることは別。
+        */
+        const hit = document.elementFromPoint(
+          Math.round(b.left + b.width / 2),
+          Math.round(b.top + b.height / 2),
+        );
+        const stage = document.querySelector('.stage')?.getBoundingClientRect();
+        const last = document.querySelector('.app > :last-child')?.getBoundingClientRect();
+        return {
+          pos: getComputedStyle(bar).position,
+          onScreen: b.top >= 0 && b.bottom <= innerHeight + 1,
+          tappable: !!hit && (hit === btn || btn.contains(hit)),
+          barTop: Math.round(barTop),
+          // 貼り付いた帯が、プレビューに被っていないか
+          clearsStage: !stage || stage.bottom <= barTop + 1,
+          lastBottom: last ? Math.round(last.bottom) : null,
+          /*
+            前の画面は display:none で残っているので、見えているものだけ数える。
+          */
+          primaries: [...document.querySelectorAll('.btn--primary, .note--warn')]
+            .filter((e) => !!e.offsetParent)
+            .map((e) => e.textContent.trim().slice(0, 14)),
+          vh: innerHeight,
+        };
+      });
+
+    const openStep3 = async (w, h) => {
+      const page = await browser.newPage({ viewport: { width: w, height: h } });
+      await page.route('**huggingface.co/**', (r) => r.abort());
+      await page.route('**cdn.jsdelivr.net/**', (r) => r.abort());
+      await page.goto(BASE, { waitUntil: 'networkidle' });
+      await page
+        .getByRole('button', { name: 'はじめる' })
+        .click()
+        .catch(() => {});
+      await page.setInputFiles('input[type=file]', join(FIXTURES, 'photo-tall.png'));
+      await page.waitForTimeout(500);
+      await page.getByRole('button', { name: /つぎへ：フレームをえらぶ/ }).click();
+      await page.waitForTimeout(250);
+      await page.setInputFiles('input[type=file]', join(FIXTURES, 'neon.png'));
+      await page.waitForTimeout(4000);
+      await page.getByRole('button', { name: /これでOK/ }).click();
+      await page.waitForTimeout(1500);
+      return page;
+    };
+
+    for (const [name, w, h] of [
+      ['ふつうの端末', 390, 844],
+      ['短い端末', 390, 667],
+    ]) {
+      const page = await openStep3(w, h);
+
+      const top = await measure(page);
+      check(
+        `${name}：開いた瞬間から、保存ボタンが画面の中にいる`,
+        !!top && top.pos === 'fixed' && top.onScreen,
+        top ? `ボタンの上 ${top.barTop}px / 画面 ${top.vh}px（${top.pos}）` : '帯が無い',
+      );
+      check(
+        `${name}：そこを押したら、ほんとうに保存ボタンが受け取る`,
+        !!top && top.tappable,
+        top ? `受け取った ${top.tappable}` : '帯が無い',
+      );
+      check(
+        `${name}：貼り付けた帯が、プレビューに被っていない`,
+        !!top && top.clearsStage,
+        top ? `帯の上 ${top.barTop}px` : '帯が無い',
+      );
+      /*
+        下に足したのではなく、いまあるボタンを動かしている。
+        足すと、同じことをする強調色のボタンが画面に2つ出る。
+      */
+      check(
+        `${name}：強調色のボタンは、増えていない`,
+        !!top && top.primaries.length === 1,
+        top ? `${top.primaries.length} 個：${top.primaries.join(' / ')}` : '帯が無い',
+      );
+
+      await page.evaluate(() => scrollTo(0, 800));
+      await page.waitForTimeout(200);
+      const mid = await measure(page);
+      check(
+        `${name}：送っても、保存ボタンは居つづける`,
+        !!mid && mid.onScreen && mid.tappable,
+        mid ? `ボタンの上 ${mid.barTop}px` : '帯が無い',
+      );
+
+      await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+      await page.waitForTimeout(250);
+      const end = await measure(page);
+      check(
+        `${name}：いちばん下まで送っても、保存ボタンは居つづける`,
+        !!end && end.onScreen && end.tappable,
+        end ? `ボタンの上 ${end.barTop}px` : '帯が無い',
+      );
+      /*
+        居つづけるかわりに、ページの最後を隠してはいけない。
+        いちばん下には「このツールを人に知らせる」が居る。
+      */
+      check(
+        `${name}：いちばん下まで送れば、ページの最後も帯の上に出る`,
+        !!end && end.lastBottom !== null && end.lastBottom <= end.barTop + 1,
+        end ? `ページの最後 ${end.lastBottom}px / 帯の上 ${end.barTop}px` : '帯が無い',
+      );
+      await page.close();
+    }
+
+    /* 広い画面では貼り付けない */
+    const wide = await openStep3(1280, 860);
+    const w = await measure(wide);
+    check(
+      '広い画面では、貼り付けない',
+      !!w && w.pos === 'static',
+      w ? `position: ${w.pos}` : '帯が無い',
+    );
+    await wide.close();
   }
 
   /*

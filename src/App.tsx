@@ -455,8 +455,13 @@ export default function App({ active = true }: { active?: boolean }) {
       ? needsPhoto
       : !!frameResult && (!!photo || !needsPhoto);
 
+  /*
+    3つめの画面のあいだは、下に貼り付いた保存ボタンのぶん余白を足す。
+    足さないと、ページのいちばん下（このツールを人に知らせる）が
+    帯の裏に入って、届かなくなる。
+  */
   return (
-    <div className="app">
+    <div className={step === 3 ? 'app app--savebar' : 'app'}>
       <header className="appbar">
         <h1 className="appbar__title">
           <IconFrame size={24} />
