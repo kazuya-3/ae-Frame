@@ -44,6 +44,7 @@ export type Handoff = { blob: Blob; hole: Hole | null };
 
 export function FrameHandoff({
   build,
+  buildWhole,
   lockDefaults,
   framePlacement,
   adjustable,
@@ -56,6 +57,19 @@ export function FrameHandoff({
 }: {
   /** いまのフレームを、透過PNGとして作る。作れなければ null */
   build: () => Promise<Handoff | null>;
+  /**
+   * 「これ一枚でアイコンになる」を入れたときに配る絵。
+   *
+   * ── なぜ build() と別なのか ──
+   *
+   * build() が作るのは**透過フレーム**で、中が抜けている。写真に重ねて
+   * もらう前提の絵なので、写真の無い人に渡すと穴があいたまま出る。
+   * 一枚で完成しているものを配るなら、渡すのは**仕上がりそのもの**。
+   *
+   * この画面に仕上がりが無いとき（背景をけす画面）は渡さない。
+   * そこで作っているフレームは、それ自体が1枚の絵なので build() でよい。
+   */
+  buildWhole?: () => Promise<Handoff | null>;
   /** 焼きこむ見え方。この画面で選べないものは、道具の既定を渡す */
   lockDefaults: { gap: RecipeLock['gap']; round: RecipeLock['round'] };
   /**
@@ -91,6 +105,8 @@ export function FrameHandoff({
   fileName: () => string;
 }) {
   const [lockOnShare, setLockOnShare] = useState(false);
+  /** これ一枚でアイコンになる（もらった人に写真を要らせない） */
+  const [wholeIcon, setWholeIcon] = useState(false);
   const [frameName, setFrameName] = useState('');
   const [link, setLink] = useState('');
   const [linking, setLinking] = useState(false);
@@ -265,17 +281,32 @@ export function FrameHandoff({
     そろえたいのはフレームであって、中の人ではない。
   */
   const make = async (): Promise<Blob | null> => {
-    const got = await build();
+    /*
+      一枚で完成している絵を配るなら、渡すのは仕上がりのほう。
+      仕上がりを持たない画面（背景をけす）では build() がその1枚なので、
+      そのまま使う。
+    */
+    const whole = wholeIcon && !!buildWhole;
+    const got = whole ? await buildWhole!() : await build();
     if (!got) return null;
     if (!lockOnShare) return got.blob;
-    const lock: RecipeLock = { move: 'free', rotate: false, ...lockDefaults };
+    const lock: RecipeLock = {
+      move: 'free',
+      rotate: false,
+      ...lockDefaults,
+      ...(wholeIcon ? { photo: 'none' as const } : {}),
+    };
     // 名前は長さで切る。長いものを渡されても、もらった人の画面が崩れないように。
     const name = frameName.trim().slice(0, 40);
     const recipe: Recipe = {
       v: 1,
       ...(name ? { name } : {}),
       ...(got.hole ? { hole: got.hole } : {}),
-      ...(placement ? { frame: placement } : {}),
+      /*
+        仕上がりを配るときは置きかたを渡さない。すでに仕上がりの大きさで
+        焼けているので、もう一度置きなおすと二重に掛かって縮む。
+      */
+      ...(placement && !whole ? { frame: placement } : {}),
       /*
         置き場所だけを渡す。**打った字は渡さない**（plateText のところに理由）。
       */
@@ -399,6 +430,47 @@ export function FrameHandoff({
           <>受け取った人が、位置も大きさも自由に決められます。</>
         )}
       </p>
+
+      {/*
+        絵そのものを配る道。
+
+        ── なぜ要るのか ──
+
+        この道具は「フレームを配って、もらった人が自分の写真に重ねる」ために
+        作った。けれど**絵そのものを配りたい**こともある。部や班でおそろいの
+        アイコンを配って、名前だけ各自が入れる、という配りかた。
+
+        いままでの作りでは、もらった人は**写真を1枚えらばされていた。**
+        中身が不透明な絵なら、その写真は裏に隠れて1画素も出ない。
+        要らない作業を1つさせて、しかも何のためか分からない。
+
+        ここを入れると、受け取った人は写真をえらばずに、名前を打つところへ
+        直行する。「そろえる」を入れたときだけ出すのは、そろえない配りかたでは
+        そもそも置きかたが渡らないから（渡らないものに印は付けられない）。
+      */}
+      {lockOnShare && (
+        <>
+          <Toggle
+            on={wholeIcon}
+            onChange={setWholeIcon}
+            label={wholeIcon ? 'これ一枚でアイコンになる' : '写真に重ねて使う'}
+          />
+          <p className="field__note">
+            {wholeIcon ? (
+              <>
+                <b>写真は要りません。</b>受け取った人は、写真をえらばずに
+                {plate ? <b>名前を打つだけ</b> : '保存するだけ'}になります。
+                おそろいのアイコンを配るときはこちら。
+              </>
+            ) : (
+              <>
+                受け取った人が<b>自分の写真に重ねて</b>使います。
+                中が抜けている輪のようなフレームはこちら。
+              </>
+            )}
+          </p>
+        </>
+      )}
 
       {/*
         フレームの大きさ。
@@ -561,11 +633,17 @@ export function FrameHandoff({
         </div>
       )}
 
+      {/*
+        押すところの文言は、配るものに合わせる。
+
+        「とうめいなフレーム」と書いてあるボタンから出てくるものが
+        中身の詰まったアイコンだと、押す前に何が出るか分からない。
+      */}
       {canShare ? (
         <div className="btn-row">
           <Button variant="ghost" onClick={send} sound="tap" disabled={off}>
             <IconShare size={17} />
-            とうめいなフレームを送る
+            {wholeIcon ? 'アイコンを送る' : 'とうめいなフレームを送る'}
           </Button>
           <Button variant="ghost" onClick={save} sound="tap" disabled={off}>
             <IconDownload size={17} />
@@ -575,7 +653,7 @@ export function FrameHandoff({
       ) : (
         <Button variant="ghost" onClick={save} sound="tap" disabled={off}>
           <IconDownload size={17} />
-          {saveLabel}
+          {wholeIcon ? 'このアイコンを保存して配る' : saveLabel}
         </Button>
       )}
 

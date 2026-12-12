@@ -239,6 +239,47 @@ export const IconRounded = (p: Props) => (
   </Svg>
 );
 
+/**
+ * 「もらったものを開く」の絵。
+ *
+ * ── なぜ要るのか ──
+ *
+ * Discord や LINE で降ってきた1枚を開きたい人には、入口が無かった。
+ * 写真をえらぶところしか見えないので、**要らない写真を1枚えらばされて**から
+ * フレームをえらぶ画面にたどり着くことになっていた。
+ * 「これ一枚でアイコンになる」ものをもらった人には、その写真は裏に隠れて
+ * 1画素も出ない。何のためか分からない作業を1つさせるだけになる。
+ *
+ * 絵の中身は「降ってきた1枚 → 自分のアイコン」。
+ * 配るほう（MarkShareFrame）と向きが逆になるので、並べると役割が分かれる。
+ */
+export const MarkTakeFrame = ({ size = 72 }: { size?: number }) => (
+  <svg
+    width={size}
+    height={(size * 32) / 74}
+    viewBox="0 0 74 32"
+    fill="none"
+    stroke="currentColor"
+    aria-hidden="true"
+    focusable="false"
+  >
+    {/* 降ってきた1枚。ファイルとして届く */}
+    <rect x="4" y="5" width="20" height="22" rx="2.6" strokeWidth="2" />
+    <path d="M9 12h10M9 17h10M9 22h6" strokeWidth="1.4" strokeLinecap="round" />
+    {/* 受けとる */}
+    <path
+      d="M30.5 16h8.5m0 0-3.2-3.2M39 16l-3.2 3.2"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    {/* 自分のアイコン。名前だけ自分で入れる＝下に札がある */}
+    <circle cx="57" cy="16" r="11" strokeWidth="2.6" />
+    <circle cx="57" cy="13" r="3.4" strokeWidth="1.6" />
+    <path d="M51.5 21.5h11" strokeWidth="2.6" strokeLinecap="round" />
+  </svg>
+);
+
 /** 指で長おし */
 export const IconTouch = (p: Props) => (
   <Svg {...p}>

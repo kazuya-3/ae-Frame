@@ -31,6 +31,7 @@ import {
   IconArrowRight,
   IconFrame,
   MarkShareFrame,
+  MarkTakeFrame,
   IconHelp,
   IconLock,
   IconPhoto,
@@ -199,7 +200,14 @@ export default function App({ active = true }: { active?: boolean }) {
     setFrameFull(null);
     setAutoCropped(false);
     play('done');
-    setStep(to);
+    /*
+      「これ一枚でアイコンになる」と印が付いていたら、写真をえらぶ画面は
+      飛ばして、名前を打つところへ直行する。
+
+      ここを飛ばさないと、受け取った人は**裏に隠れて1画素も出ない写真**を
+      1枚えらばされる。何のためか分からない作業を1つさせることになる。
+    */
+    setStep(recipe?.lock?.photo === 'none' ? 3 : to);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -429,8 +437,23 @@ export default function App({ active = true }: { active?: boolean }) {
     2つめは写真なしでも入れるようにした。3つめ（重ねる）は、
     重ねる相手が要るので写真が要る。
   */
+  /*
+    「これ一枚でアイコンになる」と印を付けて配られたもの。
+
+    もらった人に写真は要らない。いままでの作りでは必ず1枚えらばされていて、
+    不透明な絵なら、その写真は裏に隠れて1画素も出なかった。
+  */
+  const needsPhoto = lock?.photo !== 'none';
+
   const canGo = (s: Step) =>
-    s === 1 ? true : s === 2 ? true : !!photo && !!frameResult;
+    /*
+      写真の要らないアイコンをもらった人には、1つめも2つめも用が無い。
+      絵はもう出来あがっていて、することは名前を打って保存するだけ。
+      押して何も起きない丸を並べないので、そのときは止める。
+    */
+    s === 1 || s === 2
+      ? needsPhoto
+      : !!frameResult && (!!photo || !needsPhoto);
 
   return (
     <div className="app">
@@ -603,6 +626,36 @@ export default function App({ active = true }: { active?: boolean }) {
                       </span>
                     </span>
                   </Button>
+
+                  {/*
+                    もらった1枚を開く入口。
+
+                    ── なぜ足したか ──
+
+                    Discord や LINE で降ってきたファイルを開きたい人には、
+                    入口が無かった。見えているのは「写真をえらぶ」だけなので、
+                    **要らない写真を1枚えらんでから**フレームをえらぶ画面に
+                    行くしかなかった。
+
+                    「これ一枚でアイコンになる」ものをもらった人には、その写真は
+                    裏に隠れて1画素も出ない。何のためか分からない作業を
+                    1つさせるだけで、しかも本人はそれを知らない。
+
+                    ここは押しどころにしない（強調色は上の「写真をえらぶ」）。
+                  */}
+                  <Button className="role" onClick={() => goto(2)} sound="tap">
+                    <span className="role__mark">
+                      <MarkTakeFrame />
+                    </span>
+                    <span className="role__body">
+                      <b className="role__title">もらったフレームやアイコンを開く</b>
+                      <span className="role__sub">
+                        届いた<b>1枚のファイル</b>を開きます。
+                        写真が要るものなら、そのあと写真をえらびます。
+                        <b>そのままアイコンになるもの</b>なら、名前を入れるだけです。
+                      </span>
+                    </span>
+                  </Button>
                 </>
               )}
             </div>
@@ -691,10 +744,19 @@ export default function App({ active = true }: { active?: boolean }) {
 
       {/* ---------------- ステップ3 ---------------- */}
       {/* こちらも同じ理由で、合わせた位置を保つために外さない */}
-      {photo && frameResult && (
+      {(photo || !needsPhoto) && frameResult && (
         <div style={step === 3 ? undefined : { display: 'none' }}>
           <ComposeStudio
-            photo={photo}
+            /*
+              写真の要らないアイコンには、写真を渡さない。
+
+              先に写真をえらんでからファイルを開いた人は、えらんだ写真を
+              持ったままここへ来る。渡してしまうと、仕上がりの裏に
+              その写真が敷かれる。中身が詰まった絵なら見えないが、まるく
+              切りぬいた四隅のような**とうめいなところから出てくる**。
+              配る人の手元と1画素も違わないものを渡したいので、ここで切る。
+            */
+            photo={needsPhoto ? photo : null}
             frame={frameResult}
             hole={hole}
             lock={lock}

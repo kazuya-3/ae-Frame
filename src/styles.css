@@ -1143,6 +1143,17 @@ input[type='range']:active::-webkit-slider-thumb {
   cursor: grabbing;
 }
 
+/*
+  見るだけの絵。
+
+  「これ一枚でアイコンになる」と配られたものには、もらった人が
+  動かせるものが1つも無い。つかめる顔（手のカーソル）をしていると、
+  つかんでも何も起きない。道具の顔をやめる。
+*/
+.stage--still {
+  cursor: default;
+}
+
 .stage canvas {
   position: absolute;
   inset: 0;

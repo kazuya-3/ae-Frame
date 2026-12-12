@@ -219,7 +219,15 @@ export function ComposeStudio({
   kept,
   onKeepChange,
 }: {
-  photo: ImageBitmap;
+  /**
+   * 重ねる写真。
+   *
+   * `null` は「**これ一枚でアイコンになる**」と印を付けて配られたもの
+   * （lock.photo === 'none'）。もらった人は写真をえらばない。
+   * 不透明な絵なら写真は裏に隠れて1画素も出ないので、えらばせても
+   * 要らない作業が1つ増えるだけだった。
+   */
+  photo: ImageBitmap | null;
   frame: ImageBitmap;
   /** フレームのまん中の穴（比）。見つからなかったフレームでは null */
   hole: Hole | null;
@@ -475,6 +483,15 @@ export function ComposeStudio({
   */
   const [grabbed, setGrabbed] = useState<string | null>(null);
 
+  /*
+    指で動かせるものが1つでもあるか。
+
+    写真があれば写真を動かせる。配る人なら名前もフレームも動かせる。
+    「これ一枚でアイコンになる」と配られたものを受け取ったときだけ、
+    動かせるものが1つも無くなる（写真が無く、名前の置き場所は決まっている）。
+  */
+  const movable = !!photo || !lock;
+
   const t = target === 'frame' ? frameT : target === 'plate' ? plateT : photoT;
   const setT = target === 'frame' ? setFrameT : target === 'plate' ? setPlateT : setPhotoT;
 
@@ -500,7 +517,7 @@ export function ComposeStudio({
 
   // 写真は画面いっぱい（cover）、フレームは全体が入る（contain）が基準。
   const photoBase = useMemo(
-    () => Math.max(EXPORT_SIZE / photo.width, EXPORT_SIZE / photo.height),
+    () => (photo ? Math.max(EXPORT_SIZE / photo.width, EXPORT_SIZE / photo.height) : 1),
     [photo],
   );
   const frameBase = useMemo(
@@ -554,6 +571,7 @@ export function ComposeStudio({
     // そこに中心を置いたまま、書き出し全体を覆いきる大きさ
     const needW = EXPORT_SIZE + 2 * Math.abs(x);
     const needH = EXPORT_SIZE + 2 * Math.abs(y);
+    if (!photo) return IDENTITY;
     const need = Math.max(needW / photo.width, needH / photo.height);
     if (!Number.isFinite(need) || need <= 0) return IDENTITY;
     return { x, y, scale: need / photoBase, rotation: 0, flipped: false };
@@ -656,8 +674,16 @@ export function ComposeStudio({
 
   /* --------------- 描画 --------------- */
 
+  /*
+    withPlate … 名前を描くか。
+
+    ふだんは描く。描かないのは**これ一枚でアイコンになる絵を配るとき**だけ。
+    配る人の名前を焼いたまま渡すと、もらった人が自分の名前を打った瞬間に
+    名前が2つ重なる。配るのは「名前の無いアイコン」と「名前の置き場所」で、
+    打つ字はもらった人が決める。
+  */
   const paint = useCallback(
-    (ctx: CanvasRenderingContext2D, size: number, withOverlay: boolean) => {
+    (ctx: CanvasRenderingContext2D, size: number, withOverlay: boolean, withPlate = true) => {
       const k = size / EXPORT_SIZE;
       ctx.clearRect(0, 0, size, size);
       ctx.imageSmoothingQuality = 'high';
@@ -711,10 +737,11 @@ export function ComposeStudio({
         ctx.restore();
       };
 
-      drawLayer(photo, photoBase, photoT, shape, crop);
+      // 写真が無いときは、フレームの絵だけでアイコンになっている
+      if (photo) drawLayer(photo, photoBase, photoT, shape, crop);
       drawLayer(frame, frameBase, frameT);
       // 名前はフレームの上。フレームの絵に描いてある板の上に乗る字なので。
-      if (plate) drawPlate(ctx, size, k, plate, plateText);
+      if (withPlate && plate) drawPlate(ctx, size, k, plate, plateText);
 
       if (withOverlay && round) {
         // 丸く切り抜いたときに消える範囲を、うすく暗くして見せる。
@@ -811,11 +838,11 @@ export function ComposeStudio({
             bg.height = bh;
           }
           const g = get2d(bg);
-          const cover = Math.max(bw / photo.width, bh / photo.height);
-          const w = photo.width * cover;
-          const h = photo.height * cover;
+          const cover = photo ? Math.max(bw / photo.width, bh / photo.height) : 1;
+          const w = (photo?.width ?? bw) * cover;
+          const h = (photo?.height ?? bh) * cover;
           g.clearRect(0, 0, bw, bh);
-          g.drawImage(photo, (bw - w) / 2, (bh - h) / 2, w, h);
+          if (photo) g.drawImage(photo, (bw - w) / 2, (bh - h) / 2, w, h);
           g.fillStyle = 'rgba(0,0,0,0.42)';
           g.fillRect(0, 0, bw, bh);
         }
@@ -969,6 +996,8 @@ export function ComposeStudio({
     そこは動かさない。0 で割って NaN を入れると、絵が丸ごと消える。
   */
   const nudgeCrop = (dxDisplay: number, dyDisplay: number) => {
+    // 写真が無ければ窓も無い
+    if (!photo) return;
     const ratio = displayToExport();
     const w = photo.width * photoBase * photoT.scale;
     const h = photo.height * photoBase * photoT.scale;
@@ -1089,11 +1118,19 @@ export function ComposeStudio({
 
   /* --------------- 書き出し --------------- */
 
-  const buildBlob = useCallback(async () => {
+  /*
+    withRound … まるく切りぬくか。
+
+    切りぬくのは最後に1回だけ、というのが大事なところ。
+    切りぬいた絵をもう一度切りぬくと、ふちの半透明が二度掛かって
+    （a が a² になって）輪郭が1画素ぶん欠ける。
+    配るのはまだ切っていない絵にして、切るのはもらった人の画面にまかせる。
+  */
+  const buildBlob = useCallback(async (withPlate = true, withRound = true) => {
     const canvas = createCanvas(EXPORT_SIZE, EXPORT_SIZE);
     const ctx = get2d(canvas);
-    paint(ctx, EXPORT_SIZE, false);
-    if (round) {
+    paint(ctx, EXPORT_SIZE, false, withPlate);
+    if (round && withRound) {
       ctx.globalCompositeOperation = 'destination-in';
       ctx.beginPath();
       ctx.arc(EXPORT_SIZE / 2, EXPORT_SIZE / 2, EXPORT_SIZE / 2, 0, Math.PI * 2);
@@ -1295,6 +1332,21 @@ export function ComposeStudio({
   /** 渡すフレームの素。焼きこみは FrameHandoff がやる。 */
   const buildFrameBlob = async () => frameReadyRef.current ?? (await bitmapToPngBlob(frame));
 
+  /*
+    「これ一枚でアイコンになる」絵。
+
+    渡すのは**いま見えている仕上がりそのもの**で、透過フレームではない。
+    写真もフレームもすきまの色も、ぜんぶ焼いて1枚にする。もらった人の
+    画面では、これが「フレーム」の層として置かれる。写真が無くても
+    1画素も欠けないので、写真をえらばせる必要がなくなる。
+
+    名前は焼かない（paint の withPlate のところに理由）。
+    置き場所も焼かない。すでに仕上がりの大きさで焼けているものを
+    もう一度置きなおすと、置きかたが二重に掛かって縮む。
+    まるく切りぬくのも、もらった人の画面にまかせる（buildBlob の withRound）。
+    二度掛けないので、**配る人の手元と1バイト違わないもの**が出る。
+  */
+  const buildWholeBlob = async () => ({ blob: await buildBlob(false, false), hole: null });
 
   return (
     /*
@@ -1305,12 +1357,27 @@ export function ComposeStudio({
     <div className="card card--studio">
       <div className="card__head">
         <span className="card__num">3</span>
-        <h2 className="card__title">位置をあわせる</h2>
+        {/*
+          写真が無いときは「位置をあわせる」ことが無い。
+          絵はもう出来あがっていて、することは名前を打って保存するだけ。
+        */}
+        <h2 className="card__title">{photo ? '位置をあわせる' : plate ? '名前を入れる' : '保存する'}</h2>
       </div>
       <p className="card__hint">
-        写真は<b>指でつまんで動かせます</b>
-        {lock ? '。大きさは、下のボタンやスライダーでも変えられます。' : '。大きさとかたむきは、下のボタンやスライダーでも変えられます。'}
-        {round ? '暗いところは、まるく切りぬかれる部分です。' : ''}
+        {photo ? (
+          <>
+            写真は<b>指でつまんで動かせます</b>
+            {lock
+              ? '。大きさは、下のボタンやスライダーでも変えられます。'
+              : '。大きさとかたむきは、下のボタンやスライダーでも変えられます。'}
+            {round ? '暗いところは、まるく切りぬかれる部分です。' : ''}
+          </>
+        ) : (
+          <>
+            この絵は<b>これ一枚でアイコンになります</b>。写真は要りません。
+            {plate ? '下に名前を入れて、保存してください。' : 'そのまま保存してください。'}
+          </>
+        )}
       </p>
 
       {/*
@@ -1328,7 +1395,17 @@ export function ComposeStudio({
             </b>
             <br />
             見え方は配った人が決めています。そろうように作られているので、
-            <b>写真の位置と大きさ</b>だけ決めてください。
+            {photo ? (
+              <>
+                <b>写真の位置と大きさ</b>だけ決めてください。
+              </>
+            ) : plate ? (
+              <>
+                <b>名前</b>だけ決めてください。
+              </>
+            ) : (
+              <>そのまま保存できます。</>
+            )}
           </span>
         </Note>
       )}
@@ -1386,6 +1463,15 @@ export function ComposeStudio({
         カードの左右の余白まで広げているのは、そこまで覆わないと端が漏れるから。
       */}
       <div className="stage-dock">
+        {/*
+          動かす相手がいないときは、ただの絵にする。
+
+          「これ一枚でアイコンになる」と配られたものには写真が無く、
+          名前の置き場所も配る人が決めている。もらった人が動かせるものが
+          1つも無いので、つかめる顔をしていると**つかんでも何も起きない**。
+          道具の顔をやめて、見るだけの絵にする。
+        */}
+        {movable ? (
         <div
           className="stage"
           tabIndex={0}
@@ -1445,6 +1531,12 @@ export function ComposeStudio({
             </span>
           )}
         </div>
+        ) : (
+          /* 見るだけの絵。つかめる顔をしていないので、札も出さない */
+          <div className="stage stage--still">
+            <canvas ref={canvasRef} />
+          </div>
+        )}
       </div>
 
       {/*
@@ -1590,6 +1682,16 @@ export function ComposeStudio({
         />
         )}
 
+        {/*
+          写真まわりのつまみは、**写真があるときだけ**。
+
+          「これ一枚でアイコンになる」と印を付けて配られたものには、
+          重ねる写真が無い。それでも ±・まわす・大きさ・かたむき・
+          写真のかたちを並べると、押しても何も起きないものが6つ並ぶ。
+          もらった人がすることは、名前を打って保存するだけ。
+        */}
+        {photo && (
+          <>
         <div className="btn-row">
           <Button
             variant="icon"
@@ -1742,7 +1844,7 @@ export function ComposeStudio({
             縦長なら たて、横長なら よこ。正方形なら選ぶものが無いので出さない。
             動かない目盛りを置くと、壊れていると思われる。
           */}
-          {shape !== 'fill' && photo.height > photo.width && (
+          {shape !== 'fill' && !!photo && photo.height > photo.width && (
             <Slider
               onGrab={setGrabbed}
               label="どこを切りぬくか（たて）"
@@ -1757,7 +1859,7 @@ export function ComposeStudio({
               note="マイナスで上、プラスで下。写真の外へは出ません。"
             />
           )}
-          {shape !== 'fill' && photo.width > photo.height && (
+          {shape !== 'fill' && !!photo && photo.width > photo.height && (
             <Slider
               onGrab={setGrabbed}
               label="どこを切りぬくか（よこ）"
@@ -1773,6 +1875,8 @@ export function ComposeStudio({
             />
           )}
         </div>
+          </>
+        )}
 
         {/*
           ネームプレート。
@@ -1962,6 +2066,7 @@ export function ComposeStudio({
         {!lock && (
         <FrameHandoff
           build={async () => ({ blob: await buildFrameBlob(), hole })}
+          buildWhole={buildWholeBlob}
           lockDefaults={{ gap, round }}
           framePlacement={{ ...frameT }}
           plate={plate}
@@ -2004,14 +2109,22 @@ export function ComposeStudio({
               <IconRefresh size={15} />
               つぎにどうする
             </p>
-            <Button variant="ghost" onClick={onChangePhoto} sound="tap">
-              <IconPhoto size={17} />
-              写真だけ変える
-            </Button>
-            <p className="group__note">
-              同じフレームのまま、べつの写真で作りなおせます。
-            </p>
-            <div className="spacer" />
+            {/*
+              写真を使わないアイコンをもらった人には、変える写真が無い。
+              押しても写真をえらぶ画面に飛ばされて、えらんでも絵は変わらない。
+            */}
+            {photo && (
+              <>
+                <Button variant="ghost" onClick={onChangePhoto} sound="tap">
+                  <IconPhoto size={17} />
+                  写真だけ変える
+                </Button>
+                <p className="group__note">
+                  同じフレームのまま、べつの写真で作りなおせます。
+                </p>
+                <div className="spacer" />
+              </>
+            )}
             <a className="btn btn--ghost" href={TOOL_URL} target="_blank" rel="noopener noreferrer">
               <IconWand size={17} />
               自分でもフレームを作ってみる
@@ -2048,16 +2161,23 @@ export function ComposeStudio({
             覚えておくと、次に開いたときフレームをえらぶ画面から呼び出せます。背景けしをやり直さずに済みます。覚えておけるのは1つだけで、切ると消えます。
           </p>
 
-          <div className="btn-row">
-            <Button variant="ghost" onClick={onChangePhoto} sound="tap">
-              <IconPhoto size={17} />
-              写真だけ変える
-            </Button>
-            <Button variant="ghost" onClick={onBack} sound="back">
-              <IconArrowLeft size={18} />
-              背景けしにもどる
-            </Button>
-          </div>
+          {/*
+            写真を使わないアイコンのときは、この2つとも行き先が無い。
+            写真をえらんでも絵は変わらないし、背景けしはもう済んでいる絵を
+            もう一度けす画面になる（上のステップの丸も、同じ理由で止めてある）。
+          */}
+          {photo && (
+            <div className="btn-row">
+              <Button variant="ghost" onClick={onChangePhoto} sound="tap">
+                <IconPhoto size={17} />
+                写真だけ変える
+              </Button>
+              <Button variant="ghost" onClick={onBack} sound="back">
+                <IconArrowLeft size={18} />
+                背景けしにもどる
+              </Button>
+            </div>
+          )}
           <Button variant="ghost" onClick={onRestart} sound="back">
             さいしょから（フレームも選び直す）
           </Button>

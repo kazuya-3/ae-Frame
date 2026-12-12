@@ -1762,6 +1762,543 @@ try {
     }
   }
 
+  /*
+    ■ アイコンそのものを配る
+
+    ── なぜ要るのか ──
+
+    この道具は「フレームを配って、もらった人が自分の写真に重ねる」ために
+    作った。けれど**絵そのものを配りたい**こともある。部や班でおそろいの
+    アイコンを配って、名前だけ各自が入れる、という配りかた。
+
+    いままでの作りでは、もらった人は写真を1枚えらばされていた。
+    中身が詰まった絵なら、その写真は裏に隠れて1画素も出ない。
+    **何のためか分からない作業を1つさせて、本人はそれを知らない。**
+
+    ── 何を見張るか ──
+
+    1. もらった人の画面に、写真の話が1つも出ないこと。
+       つまみも、「写真だけ変える」も、ステップの丸も。
+       出ていると「写真が要るのかな」と思わせる。
+    2. 動かせないものを、動かせる顔にしないこと。
+       置き場所は配る人が決めている。つかめる顔の絵をつかんで
+       何も起きないのは、壊れているように見える。
+    3. 配る人の手元と**1バイト違わない**こと。
+       おそろいにするために配るので、人によって違ったら意味が無い。
+    4. 先に写真をえらんでいた人の写真が、混ざらないこと。
+       もらった1枚を開く前に写真をえらんでいた人は、えらんだ写真を
+       持ったままこの画面へ来る。混ざると、その人だけ別のアイコンになる。
+    5. 印のないフレームは、今までどおり写真を要ること。
+       ここを間違えると、**輪のフレームが穴のあいたまま**配られる。
+  */
+  console.log('\n■ アイコンそのものを配る');
+  {
+    const goldOf = (page) =>
+      page.evaluate(() => {
+        const c = document.querySelector('.stage canvas');
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let n = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          // #f0c66b（金）。写真の赤・青ともフレームの色とも重ならない
+          if (d[i] > 190 && d[i + 1] > 150 && d[i + 1] < 230 && d[i + 2] < 150 && d[i + 3] > 200) n++;
+        }
+        return n;
+      });
+
+    /** 何も出ていない画面。入口が無くて進めなかったときに使う */
+    const NO_LOOK = {
+      cards: '',
+      dots: [],
+      still: false,
+      grabbable: false,
+      coach: false,
+      nameBox: false,
+      title: '',
+      photoSize: false,
+      photoShape: false,
+      cropWhere: false,
+      changePhoto: false,
+      backToCut: false,
+    };
+
+    /**
+     * もらった人の画面に、写真の話が出ていないか。
+     *
+     * **見えているものだけを数える。** 3つめの画面は、よその画面にいるあいだも
+     * `display:none` で DOM に残っている（作り直さずに戻れるように）。
+     * DOM にあるかどうかで数えると、1つめの画面にいる人の画面にも
+     * 「名前の欄がある」と読めてしまい、検査が何も見張らなくなる。
+     */
+    const lookFor = (page) =>
+      page.evaluate(() => {
+        const vis = (e) => !!e && !!e.offsetParent;
+        const nodes = (sel) => [...document.querySelectorAll(sel)].filter(vis);
+        const leaf = (s) =>
+          nodes('*').some((e) => e.children.length === 0 && e.textContent.trim() === s);
+        const btn = (re) => nodes('button').some((b) => re.test(b.textContent));
+        return {
+          cards: nodes('.card__num')
+            .map((e) => e.textContent)
+            .join(','),
+          dots: nodes('.steps button').map((b) => b.disabled),
+          still: nodes('.stage--still').length > 0,
+          grabbable: nodes('.stage[role=application]').length > 0,
+          coach: nodes('.stage__coach, .stage__hint').length > 0,
+          nameBox: nodes('input[aria-label="名前"]').length > 0,
+          title: nodes('.card--studio .card__title')[0]?.textContent ?? '',
+          photoSize: leaf('写真の大きさ'),
+          photoShape: leaf('写真のかたち'),
+          cropWhere: leaf('どこを切りぬくか'),
+          changePhoto: btn(/写真だけ変える/),
+          backToCut: btn(/背景けしにもどる/),
+        };
+      });
+
+    /*
+      配る人。位置あわせの画面から、名前の欄をつけて配る。
+
+      `whole` が真なら「これ一枚でアイコンになる」を入れる。
+      偽なら入れない（今までの配りかた）。同じ手順で両方を作って、
+      **印の有無だけで**もらった人の画面が変わることを見る。
+    */
+    const give = async (whole) => {
+      const { page } = await openFrame(browser, 'neon.png', 'photo-mark.png');
+      await page.getByRole('button', { name: /これでOK/ }).click();
+      await page.waitForTimeout(1300);
+
+      /*
+        フレームを 100% から動かしておく。
+
+        これは「置きかたを二重に掛けない」を見張るための仕込み。
+        一枚で完成している絵には、置きかたが**もう焼けている**。
+        それをもらった人の画面でもう一度置きなおすと、80% の絵が
+        さらに 80% に縮む。置きかたが 100% のままでは、二重に掛けても
+        絵が変わらないので、この壊れかたが1件も見つからない。
+      */
+      await page.getByRole('button', { name: /^フレーム(をうごかす)?$/ }).click();
+      await page.waitForTimeout(200);
+      await setSlider(page, 'フレームの大きさ', 80);
+      await page.waitForTimeout(300);
+
+      /*
+        すきまを**とうめい**にして、写真も小さくしておく。
+
+        これも仕込み。すきまが白のままだと、配る絵は端から端まで
+        不透明な1枚になる。そうなると、もらった人の写真が混ざっていても
+        **その絵の下に完全に隠れて**、仕上がりは1バイトも変わらない。
+        つまり「写真は混ざらない」という検査が、何も見張らなくなる。
+        （実際そうなっていた。わざと混ぜても1件も落ちなかった。）
+
+        とうめいなすきまを作れば、混ざった写真はそこから出てくる。
+      */
+      await page
+        .getByRole('group', { name: 'すきまの色' })
+        .getByRole('button', { name: 'とうめい', exact: true })
+        .click();
+      await page.waitForTimeout(250);
+      await page.getByRole('button', { name: /^写真(をうごかす)?$/ }).click();
+      await page.waitForTimeout(200);
+      await setSlider(page, '写真の大きさ', 50);
+      await page.waitForTimeout(300);
+
+      await page.getByRole('button', { name: /名前の欄はつけない/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByLabel('見本の名前').fill('なまえ');
+      // 字体を取りにいくので、間に合うまで待つ
+      await page.waitForTimeout(2000);
+      await page
+        .getByRole('group', { name: '字の色' })
+        .getByRole('button', { name: '金', exact: true })
+        .click();
+      await page.waitForTimeout(400);
+
+      const beforeLock = await page
+        .getByRole('button', { name: /写真に重ねて使う|これ一枚でアイコンになる/ })
+        .count();
+
+      await page.getByRole('button', { name: /みんなの見た目をそろえる/ }).click();
+      await page.waitForTimeout(300);
+      const afterLock = await page
+        .getByRole('button', { name: /写真に重ねて使う|これ一枚でアイコンになる/ })
+        .count();
+
+      if (whole) {
+        await page.getByRole('button', { name: /写真に重ねて使う/ }).click();
+        await page.waitForTimeout(300);
+      }
+
+      const dir = mkdtempSync(join(tmpdir(), 'aeframe-'));
+      const dl = page.waitForEvent('download', { timeout: 20000 }).catch(() => null);
+      await page
+        .getByRole('button', {
+          name: /このアイコンを保存して配る|とうめいにしたフレームだけを保存する/,
+        })
+        .click();
+      const out = await dl;
+      let file = null;
+      if (out) {
+        file = join(dir, out.suggestedFilename());
+        await out.saveAs(file);
+      }
+
+      /*
+        配る人自身の仕上がり。もらった人のものと1バイト比べる相手になる。
+        名前は配る人も「なまえ」と打っているので、同じ字が入る。
+      */
+      const dl2 = page.waitForEvent('download', { timeout: 20000 }).catch(() => null);
+      await page.getByRole('button', { name: /画像をほぞんする/ }).click();
+      const out2 = await dl2;
+      let icon = null;
+      if (out2) {
+        icon = join(dir, 'mine-' + out2.suggestedFilename());
+        await out2.saveAs(icon);
+      }
+      await page.close();
+      return { file, icon, beforeLock, afterLock };
+    };
+
+    /**
+     * もらった人。「もらったフレームやアイコンを開く」から1枚を開く。
+     *
+     * opts.photoFirst … 開く前に写真をえらんでいた人を作る。
+     */
+    const take = async (framePath, name, opts = {}) => {
+      const page = await browser.newPage({ viewport: PHONE });
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(String(e.message)));
+      page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+      await page.route('**huggingface.co/**', (r) => r.abort());
+      await page.route('**cdn.jsdelivr.net/**', (r) => r.abort());
+      await page.goto(BASE, { waitUntil: 'networkidle' });
+      await page
+        .getByRole('button', { name: 'はじめる' })
+        .click()
+        .catch(() => {});
+
+      const entry = page.getByRole('button', { name: /もらったフレームやアイコンを開く/ });
+      const hasEntry = await entry.count();
+      /*
+        入口が無いなら、押さずに引き返す。
+
+        無いものを押しに行くと**検証そのものが止まり**、検査が1件も
+        報告されない。見たいのは「入口が無いとどうなるか」なので、
+        止まらずに「何も出ていない」を持って帰る。
+      */
+      if (!hasEntry && !opts.photoFirst) {
+        await page.close();
+        return { hasEntry, look: NO_LOOK, gold: 0, icon: null, blocked: null, errors };
+      }
+      if (opts.photoFirst) {
+        await page.setInputFiles('input[type=file]', join(FIXTURES, 'photo-color.png'));
+        await page.waitForTimeout(600);
+        await page.getByRole('button', { name: /つぎへ：フレームをえらぶ/ }).click();
+      } else {
+        await entry.click();
+      }
+      await page.waitForTimeout(400);
+      await page.setInputFiles('input[type=file]', framePath);
+      await page.waitForTimeout(3000);
+
+      const look = await lookFor(page);
+      let gold = 0;
+      let icon = null;
+      let blocked = null;
+      if (look.nameBox) {
+        await page.getByLabel('名前', { exact: true }).fill(name);
+        await page.waitForTimeout(2200);
+        gold = await goldOf(page);
+        const save = page.getByRole('button', { name: /画像をほぞんする/ });
+        blocked = await save.isDisabled();
+        if (!blocked) {
+          const dl = page.waitForEvent('download', { timeout: 20000 }).catch(() => null);
+          await save.click();
+          const out = await dl;
+          if (out) {
+            icon = join(mkdtempSync(join(tmpdir(), 'aeframe-')), out.suggestedFilename());
+            await out.saveAs(icon);
+          }
+        }
+      }
+      await page.close();
+      return { hasEntry, look, gold, icon, blocked, errors };
+    };
+
+    const whole = await give(true);
+    check('これ一枚でアイコンになる印をつけて配れた', !!whole.file && !!whole.icon);
+    /*
+      印は「そろえる」を入れたときだけ出す。
+      そろえない配りかたでは置きかたそのものが渡らないので、
+      渡らないものに印を付けさせてはいけない。
+    */
+    check(
+      'そろえる前は、「これ一枚でアイコンになる」を出さない',
+      whole.beforeLock === 0 && whole.afterLock === 1,
+      `そろえる前 ${whole.beforeLock} / あと ${whole.afterLock}`,
+    );
+
+    const got = await take(whole.file, 'なまえ');
+    check('もらった1枚を開く入口がある', got.hasEntry === 1);
+    check(
+      '写真をえらばずに、名前を打つ画面へ直行する',
+      got.look.cards === '3' && got.look.nameBox,
+      `出ている画面 ${got.look.cards || 'なし'} / 名前の欄 ${got.look.nameBox}`,
+    );
+    check(
+      '写真の画面と背景けしの画面は、押せないようにする',
+      got.look.dots.length === 3 && got.look.dots[0] && got.look.dots[1] && !got.look.dots[2],
+      `丸 ${JSON.stringify(got.look.dots)}`,
+    );
+    check(
+      '写真のつまみが1つも出ない',
+      !got.look.photoSize && !got.look.photoShape && !got.look.cropWhere,
+      `大きさ ${got.look.photoSize} / かたち ${got.look.photoShape} / 切りぬき ${got.look.cropWhere}`,
+    );
+    check(
+      '写真をやり直す道も出さない',
+      !got.look.changePhoto && !got.look.backToCut,
+      `写真だけ変える ${got.look.changePhoto} / 背景けしにもどる ${got.look.backToCut}`,
+    );
+    /*
+      動かせるものが1つも無いのに、つかめる顔をしている絵。
+      つかんでも何も起きないので、壊れているように見える。
+    */
+    check(
+      '動かせないものを、つかめる顔にしない',
+      got.look.still && !got.look.grabbable && !got.look.coach,
+      `見るだけ ${got.look.still} / つかめる ${got.look.grabbable} / 案内 ${got.look.coach}`,
+    );
+    check(
+      '画面の題も、やることに合わせる',
+      got.look.title === '名前を入れる',
+      `題「${got.look.title}」`,
+    );
+    check('名前を打てば、絵に出る', got.gold > 100, `金の画素 ${got.gold}`);
+    check('名前を打ったら保存できる', got.blocked === false && !!got.icon);
+    check('画面にエラーが出ない', got.errors.length === 0, got.errors.join(' / '));
+
+    const same =
+      !!whole.icon &&
+      !!got.icon &&
+      Buffer.compare(readFileSync(whole.icon), readFileSync(got.icon)) === 0;
+    check(
+      '配る人ともらう人の仕上がりが、1バイト違わない',
+      same,
+      same ? '1バイト違わない' : 'ちがう',
+    );
+
+    /*
+      先に写真をえらんでいた人。
+
+      もらった1枚を開く前に写真をえらんでいると、その写真を持ったまま
+      ここへ来る。混ざると**その人だけ別のアイコンになる**ので、
+      おそろいにするために配った意味が消える。
+    */
+    const mixed = await take(whole.file, 'なまえ', { photoFirst: true });
+    const stillSame =
+      !!whole.icon &&
+      !!mixed.icon &&
+      Buffer.compare(readFileSync(whole.icon), readFileSync(mixed.icon)) === 0;
+    check(
+      '先に写真をえらんでいても、その写真は混ざらない',
+      stillSame,
+      stillSame ? '1バイト違わない' : 'ちがう',
+    );
+
+    /*
+      印のないフレームは、今までどおり。
+
+      ここを間違えると、中が抜けている輪のフレームが**穴のあいたまま**
+      配られる。印の有無だけで道が分かれることを、同じ手順で確かめる。
+    */
+    /*
+      ── もう1つの配りかた：手もちの完成アイコンを、そのまま配る ──
+
+      いちばん多いのはこちらのはず。アイコンはもう出来ていて、
+      配る人がしたいのは「名前だけ各自で入れてもらう」こと。
+      その人は写真を1枚もえらばない（えらぶものが無い）。
+
+      背景をけす画面から配る道はもうあるので、そこに乗る。
+      けしかたは「けさない」をえらぶ。もともと1枚の絵として
+      出来あがっているものから、背景を抜いてはいけない。
+    */
+    const giveDone = async () => {
+      const page = await browser.newPage({ viewport: PHONE });
+      await page.route('**huggingface.co/**', (r) => r.abort());
+      await page.route('**cdn.jsdelivr.net/**', (r) => r.abort());
+      await page.goto(BASE, { waitUntil: 'networkidle' });
+      await page
+        .getByRole('button', { name: 'はじめる' })
+        .click()
+        .catch(() => {});
+      await page.waitForTimeout(300);
+      await page.getByRole('button', { name: /フレームを作って、みんなに配る/ }).click();
+      await page.waitForTimeout(400);
+      await page.setInputFiles('input[type=file]', join(FIXTURES, 'photo-mark.png'));
+      await page.waitForTimeout(4000);
+
+      // 出来あがっている絵から、背景を抜かせない。けしかたは畳んである中にある
+      await page.getByRole('button', { name: /うまく消えないときは/ }).click();
+      await page.waitForTimeout(300);
+      await page
+        .getByRole('group', { name: 'けしかた' })
+        .getByRole('button', { name: 'けさない', exact: true })
+        .click();
+      await page.waitForTimeout(800);
+
+      await page.getByRole('button', { name: /みんなの見た目をそろえる/ }).click();
+      await page.waitForTimeout(400);
+      await page.getByRole('button', { name: /写真に重ねて使う/ }).click();
+      await page.waitForTimeout(300);
+
+      // 名前を置く場所を決める（打つ字はもらった人が決める）
+      await page.getByRole('button', { name: /名前の欄はつけない/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByLabel('見本の名前').fill('なまえ');
+      await page.waitForTimeout(2000);
+      await page
+        .getByRole('group', { name: '字の色' })
+        .getByRole('button', { name: '金', exact: true })
+        .click();
+      await page.waitForTimeout(400);
+
+      const dir = mkdtempSync(join(tmpdir(), 'aeframe-'));
+      const dl = page.waitForEvent('download', { timeout: 20000 }).catch(() => null);
+      await page
+        .getByRole('button', {
+          name: /このアイコンを保存して配る|とうめいなフレームだけ保存する/,
+        })
+        .click();
+      const out = await dl;
+      let file = null;
+      if (out) {
+        file = join(dir, out.suggestedFilename());
+        await out.saveAs(file);
+      }
+      await page.close();
+      return file;
+    };
+
+    const done = await giveDone();
+    check('手もちの完成アイコンを、写真を1枚もえらばずに配れる', !!done);
+
+    const doneGot = await take(done, 'なまえ');
+    check(
+      '完成アイコンをもらった人も、名前を打つ画面へ直行する',
+      doneGot.look.cards === '3' && doneGot.look.nameBox,
+      `出ている画面 ${doneGot.look.cards || 'なし'} / 名前の欄 ${doneGot.look.nameBox}`,
+    );
+    /*
+      配られた絵が、そのまま出ているか。
+
+      ここが抜けていると、**穴のあいた絵**が配られていても気づけない。
+
+      見かたを1つ変えた。はじめは「もとの絵はまん中が赤、まわりが青」と
+      決め打ちで見ていたが、配る絵は途中で**絵の輪郭に合わせて切りそろえられる**
+      （TikTokのスクショから枠だけ取り出すための仕掛け）。だから元の絵の
+      どこに何色が来るかは、こちらで決められない。
+
+      そこで、**配ったファイルそのもの**を並べて比べる。
+      配ったものと、もらった人の画面に出ているもの。この2つが同じなら、
+      何がどう切りそろえられていても「そのまま届いた」と言える。
+    */
+    const shown = await (async () => {
+      const page = await browser.newPage({ viewport: PHONE });
+      await page.route('**huggingface.co/**', (r) => r.abort());
+      await page.route('**cdn.jsdelivr.net/**', (r) => r.abort());
+      await page.goto(BASE, { waitUntil: 'networkidle' });
+      await page
+        .getByRole('button', { name: 'はじめる' })
+        .click()
+        .catch(() => {});
+      const entry = page.getByRole('button', { name: /もらったフレームやアイコンを開く/ });
+      if (!(await entry.count())) {
+        await page.close();
+        return null;
+      }
+      await entry.click();
+      await page.waitForTimeout(400);
+      await page.setInputFiles('input[type=file]', done);
+      await page.waitForTimeout(3000);
+      const look = await page.evaluate(async (b64) => {
+        /*
+          絵が無いときは、落ちずに「無い」と返す。
+
+          ここで落とすと、**検査が1件も報告されないまま検証ごと止まる。**
+          落ちるのと「落ちたことを報告する」のは別で、報告されないと
+          どの検査が何を見張っていたのか分からなくなる。
+        */
+        const c = document.querySelector('.stage canvas');
+        if (!c) return null;
+        const mine = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+
+        /*
+          配ったファイルを、もらった人の画面と同じ置きかたで並べて描く。
+
+          長い辺を枠にそろえて、まん中に置く（もらった人の画面もそうする）。
+          下じきの白も敷く。背景をけす画面から配ると、すきまの色は白で渡るので、
+          そこを敷かないと「すきま＝白」と「すきま＝とうめい」で全部違ってしまう。
+        */
+        const res = await fetch('data:image/png;base64,' + b64);
+        const bmp = await createImageBitmap(await res.blob());
+        const off = new OffscreenCanvas(c.width, c.height);
+        const og = off.getContext('2d');
+        og.imageSmoothingQuality = 'high';
+        og.fillStyle = '#ffffff';
+        og.fillRect(0, 0, c.width, c.height);
+        const base = Math.min(c.width / bmp.width, c.height / bmp.height);
+        const bw = bmp.width * base;
+        const bh = bmp.height * base;
+        og.drawImage(bmp, (c.width - bw) / 2, (c.height - bh) / 2, bw, bh);
+        const sent = og.getImageData(0, 0, c.width, c.height).data;
+
+        const r = c.width / 2;
+        let opaque = 0;
+        let inside = 0;
+        let differ = 0;
+        for (let y = 0; y < c.height; y++) {
+          for (let x = 0; x < c.width; x++) {
+            const i = (y * c.width + x) * 4;
+            if (mine[i + 3] > 240) opaque++;
+            /*
+              まるく切りぬく分は、ふちから少し内側だけを見る。
+              ふちの半透明はもらった人の画面でだけ掛かるので、
+              そこを数えると配りかたに関係なく必ず違う。
+            */
+            if (Math.hypot(x - r, y - r) > r - 4) continue;
+            inside++;
+            let m = 0;
+            for (let k = 0; k < 4; k++) m = Math.max(m, Math.abs(mine[i + k] - sent[i + k]));
+            if (m > 16) differ++;
+          }
+        }
+        return { opaque: opaque / (c.width * c.height), inside, differ };
+      }, readFileSync(done).toString('base64'));
+      await page.close();
+      return look;
+    })();
+    check(
+      '配られた絵が、すきまなくそのまま出ている',
+      !!shown && shown.opaque > 0.7 && shown.differ / shown.inside < 0.01,
+      shown
+        ? `不透明 ${Math.round(shown.opaque * 100)}% / 配ったものと違う画素 ${shown.differ} / ${shown.inside}`
+        : '絵が出ていない',
+    );
+
+    const ring = await give(false);
+    check('印をつけずにも配れる（今までの配りかた）', !!ring.file);
+    const ringGot = await take(ring.file, 'なまえ');
+    check(
+      '印のないフレームは、今までどおり写真を要る',
+      ringGot.look.cards !== '3' && !ringGot.look.nameBox,
+      `出ている画面 ${ringGot.look.cards || 'なし'} / 名前の欄 ${ringGot.look.nameBox}`,
+    );
+    check(
+      '印がなければ、写真の画面も背景けしの画面も押せる',
+      ringGot.look.dots.length === 3 && !ringGot.look.dots[0] && !ringGot.look.dots[1],
+      `丸 ${JSON.stringify(ringGot.look.dots)}`,
+    );
+  }
+
   console.log('\n■ 穴がまん中に無いフレーム');
   {
     const { page } = await openFrame(browser, 'offset-hole.png', 'photo-mark.png');
@@ -4315,9 +4852,25 @@ try {
           !!order && order.roleTop > order.dropBottom,
           order ? `写真 ${Math.round(order.dropBottom)}px → 配る ${Math.round(order.roleTop)}px` : '見つからない',
         );
+        /*
+          ここは「入口1つに絵が1枚」を見る。
+
+          入口は増えた（配るほうと、もらった1枚を開くほう）。
+          数を決め打ちにすると、増えるたびに検査のほうを直すことになり、
+          **見張っていた中身が検査から抜け落ちる**。
+          見たいのは「どの入口にも絵がある」ことなので、そう書く。
+        */
+        const marks = await page.evaluate(() => {
+          const roles = [...document.querySelectorAll('.role')];
+          return {
+            roles: roles.length,
+            withMark: roles.filter((r) => r.querySelectorAll('.role__mark svg').length === 1).length,
+          };
+        });
         check(
           '配る入口には、何が起きるかの絵がついている',
-          (await page.locator('.role .role__mark svg').count()) === 1,
+          marks.roles > 0 && marks.withMark === marks.roles,
+          `入口 ${marks.roles} 個 / 絵のあるもの ${marks.withMark} 個`,
         );
       }
 
