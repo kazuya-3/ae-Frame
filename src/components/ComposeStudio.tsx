@@ -798,7 +798,16 @@ export function ComposeStudio({
         canvas.width = size;
         canvas.height = size;
       }
-      paintRef.current(get2d(canvas), size, true);
+      /*
+        切り取り線と、外がわを暗くする覆いは、**動かせる人にだけ**。
+
+        どちらも「ここで切られますよ、だから中へ寄せてください」と
+        言うための印。まるく切りぬくかどうかが配る人に決められていて、
+        写真も名前も動かせない人には、言われても直しようが無い。
+        直せない人に点線を見せると、道具の顔をした絵になる。
+        その人に見せるのは、仕上がりそのものでいい。
+      */
+      paintRef.current(get2d(canvas), size, movable);
 
       /*
         シーンの見本も、同じ1フレームの中で描く。
@@ -892,7 +901,7 @@ export function ComposeStudio({
     scheduleRender();
     const id = requestAnimationFrame(() => scheduleRender());
     return () => cancelAnimationFrame(id);
-  }, [paint, active, scheduleRender]);
+  }, [paint, active, scheduleRender, movable]);
 
   /*
     地を切り替えたときと、畳んであるものを開いたとき、描き直す。

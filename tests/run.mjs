@@ -1809,6 +1809,7 @@ try {
     const NO_LOOK = {
       cards: '',
       dots: [],
+      corner: null,
       still: false,
       grabbable: false,
       coach: false,
@@ -1845,6 +1846,16 @@ try {
           grabbable: nodes('.stage[role=application]').length > 0,
           coach: nodes('.stage__coach, .stage__hint').length > 0,
           nameBox: nodes('input[aria-label="名前"]').length > 0,
+          /*
+            まるの外がわが暗くされているか（切り取り線と、消える範囲の覆い）。
+            四隅の1点を見れば分かる。暗くされていれば、そこは半分黒く沈む。
+          */
+          corner: (() => {
+            const c = nodes('.stage canvas')[0];
+            if (!c) return null;
+            const d = c.getContext('2d').getImageData(3, 3, 1, 1).data;
+            return [d[0], d[1], d[2], d[3]];
+          })(),
           title: nodes('.card--studio .card__title')[0]?.textContent ?? '',
           photoSize: leaf('写真の大きさ'),
           photoShape: leaf('写真のかたち'),
@@ -1916,16 +1927,33 @@ try {
         .getByRole('button', { name: /写真に重ねて使う|これ一枚でアイコンになる/ })
         .count();
 
+      /** リンクを作る前の断り書き。押す直前に読む場所 */
+      const linkNote = () =>
+        page.evaluate(() => {
+          const btn = [...document.querySelectorAll('button')].find(
+            (b) => b.textContent.trim() === 'リンクを作る' && b.offsetParent,
+          );
+          if (!btn) return null;
+          const notes = [];
+          let n = btn.parentElement?.firstElementChild;
+          for (; n; n = n.nextElementSibling) {
+            if (n.classList.contains('field__note')) notes.push(n.textContent.replace(/\s+/g, ''));
+          }
+          return notes.join('');
+        });
+
       await page.getByRole('button', { name: /みんなの見た目をそろえる/ }).click();
       await page.waitForTimeout(300);
       const afterLock = await page
         .getByRole('button', { name: /写真に重ねて使う|これ一枚でアイコンになる/ })
         .count();
 
+      const noteBefore = await linkNote();
       if (whole) {
         await page.getByRole('button', { name: /写真に重ねて使う/ }).click();
         await page.waitForTimeout(300);
       }
+      const noteAfter = await linkNote();
 
       const dir = mkdtempSync(join(tmpdir(), 'aeframe-'));
       const dl = page.waitForEvent('download', { timeout: 20000 }).catch(() => null);
@@ -1954,7 +1982,7 @@ try {
         await out2.saveAs(icon);
       }
       await page.close();
-      return { file, icon, beforeLock, afterLock };
+      return { file, icon, beforeLock, afterLock, noteBefore, noteAfter };
     };
 
     /**
@@ -2036,6 +2064,33 @@ try {
       `そろえる前 ${whole.beforeLock} / あと ${whole.afterLock}`,
     );
 
+    /*
+      ここは嘘をついてはいけないところ。
+
+      透過フレームを配るときは、出ていくのは枠だけで、重ねた写真は
+      1バイトも出ない。だから「あなたの写真は送られません」でよかった。
+
+      けれど「これ一枚でアイコンになる」を入れると、配るのは
+      **仕上がりそのもの**になる。自分の顔から作った人は、その顔ごと上がる。
+      それを「写真は送られません」と書いたまま押させるのは、
+      嘘をついて押させることになる。押す直前の文言なので、ここで見張る。
+    */
+    check(
+      'ふつうの配りかたでは「写真は送られません」と書いてある',
+      !!whole.noteBefore && whole.noteBefore.includes('あなたの写真は送られません'),
+      whole.noteBefore ? whole.noteBefore.slice(0, 40) : '断り書きが見つからない',
+    );
+    check(
+      '絵そのものを配るときは、「写真は送られません」と書かない',
+      !!whole.noteAfter && !whole.noteAfter.includes('あなたの写真は送られません'),
+      whole.noteAfter ? whole.noteAfter.slice(0, 44) : '断り書きが見つからない',
+    );
+    check(
+      '絵そのものを配るときは、写真ごと上がると書いてある',
+      !!whole.noteAfter && whole.noteAfter.includes('その写真ごと'),
+      whole.noteAfter ? whole.noteAfter.slice(0, 44) : '断り書きが見つからない',
+    );
+
     const got = await take(whole.file, 'なまえ');
     check('もらった1枚を開く入口がある', got.hasEntry === 1);
     check(
@@ -2071,6 +2126,19 @@ try {
       '画面の題も、やることに合わせる',
       got.look.title === '名前を入れる',
       `題「${got.look.title}」`,
+    );
+    /*
+      切り取りの点線と、外がわを暗くする覆いを出さない。
+
+      どちらも「ここで切られますよ、だから中へ寄せてください」と言う印。
+      まるく切りぬくかどうかは配る人が決めていて、写真も名前も動かせない。
+      直しようが無い人に点線を見せると、道具の顔をした絵になる。
+      その人に見せるのは、仕上がりそのものでいい。
+    */
+    check(
+      '直せない人に、切り取り線と覆いを見せない',
+      !!got.look.corner && got.look.corner[3] < 10,
+      got.look.corner ? `四隅 ${got.look.corner.join(',')}` : '絵が無い',
     );
     check('名前を打てば、絵に出る', got.gold > 100, `金の画素 ${got.gold}`);
     check('名前を打ったら保存できる', got.blocked === false && !!got.icon);
