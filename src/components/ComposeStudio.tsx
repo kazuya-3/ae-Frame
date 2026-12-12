@@ -799,15 +799,31 @@ export function ComposeStudio({
         canvas.height = size;
       }
       /*
-        切り取り線と、外がわを暗くする覆いは、**動かせる人にだけ**。
+        動かせる人と、動かせない人で、見せるものを変える。
 
-        どちらも「ここで切られますよ、だから中へ寄せてください」と
-        言うための印。まるく切りぬくかどうかが配る人に決められていて、
-        写真も名前も動かせない人には、言われても直しようが無い。
-        直せない人に点線を見せると、道具の顔をした絵になる。
-        その人に見せるのは、仕上がりそのものでいい。
+        ── 動かせる人：四角のまま、切られる範囲を点線と覆いで見せる ──
+
+        「ここで切られますよ、だから中へ寄せてください」という道具の印。
+        見ながら直せる人には、これがいちばん親切。
+
+        ── 動かせない人：切ったあとの姿そのものを見せる ──
+
+        まるく切りぬくかどうかは配る人が決めていて、写真も名前も動かせない。
+        直しようが無い人に点線を見せても、道具の顔をした絵になるだけ。
+
+        ただし覆いを外すだけだと、**消える四隅が明るいまま残る。**
+        保存すると消える部分を、消えない顔で見せることになる。
+        見るだけの絵なら、保存したものと同じ形にして見せる。
       */
-      paintRef.current(get2d(canvas), size, movable);
+      const ctx = get2d(canvas);
+      paintRef.current(ctx, size, movable);
+      if (!movable && round) {
+        ctx.globalCompositeOperation = 'destination-in';
+        ctx.beginPath();
+        ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalCompositeOperation = 'source-over';
+      }
 
       /*
         シーンの見本も、同じ1フレームの中で描く。
@@ -891,7 +907,9 @@ export function ComposeStudio({
         drawPeerIcon(get2d(el), px, PEER_LOOKS[i]);
       }
     });
-  }, [photo]);
+    // movable と round は、上の「見るだけの絵」の切りぬきが読む。
+    // ここに書かないと古い値のまま固まる（いまは動かない値だが、固めない）。
+  }, [photo, movable, round]);
 
   // 中身が変わったら描き直す。
   // active が立った直後はまだ display:none のままなので、

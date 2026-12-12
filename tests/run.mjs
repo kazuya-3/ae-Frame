@@ -1853,8 +1853,36 @@ try {
           corner: (() => {
             const c = nodes('.stage canvas')[0];
             if (!c) return null;
-            const d = c.getContext('2d').getImageData(3, 3, 1, 1).data;
-            return [d[0], d[1], d[2], d[3]];
+            const g = c.getContext('2d');
+            const at = (x, y) => {
+              const d = g.getImageData(x, y, 1, 1).data;
+              return [d[0], d[1], d[2], d[3]];
+            };
+            /*
+              ふちのすぐ内がわに、白い点線が残っていないか。
+
+              切りぬいてしまえば覆いは消えるが、**切り取り線だけは
+              まるの内がわに引いてあるので生き残る。**
+              絵そのものはここでは透けているので、白い不透明な画素が
+              並んでいたら、それは線。
+            */
+            const px = g.getImageData(0, 0, c.width, c.height).data;
+            const r = c.width / 2;
+            let rim = 0;
+            for (let y = 0; y < c.height; y++) {
+              for (let x = 0; x < c.width; x++) {
+                const d = Math.hypot(x - r, y - r);
+                if (d < r - 7 || d > r - 1) continue;
+                const i = (y * c.width + x) * 4;
+                if (px[i] > 230 && px[i + 1] > 230 && px[i + 2] > 230 && px[i + 3] > 200) rim++;
+              }
+            }
+            return {
+              // 四隅（まるの外）と、まん中（まるの中）
+              out: at(3, 3),
+              in: at(Math.round(c.width / 2), Math.round(c.height / 2)),
+              rim,
+            };
           })(),
           title: nodes('.card--studio .card__title')[0]?.textContent ?? '',
           photoSize: leaf('写真の大きさ'),
@@ -2128,17 +2156,25 @@ try {
       `題「${got.look.title}」`,
     );
     /*
-      切り取りの点線と、外がわを暗くする覆いを出さない。
+      直せない人には、切ったあとの姿そのものを見せる。
 
-      どちらも「ここで切られますよ、だから中へ寄せてください」と言う印。
-      まるく切りぬくかどうかは配る人が決めていて、写真も名前も動かせない。
-      直しようが無い人に点線を見せると、道具の顔をした絵になる。
-      その人に見せるのは、仕上がりそのものでいい。
+      点線と覆いは「ここで切られますよ、だから中へ寄せてください」と
+      言うための道具の印。まるく切りぬくかどうかは配る人が決めていて、
+      写真も名前も動かせない人には、言われても直しようが無い。
+
+      ただし覆いを外すだけでは足りない。それだと**保存すると消える四隅が、
+      消えない顔で残る。**見るだけの絵なら、保存したものと同じ形で見せる。
+
+      だから四隅はすきま（まるく切られている）、まるの中は絵が出ている、
+      の両方を見る。片方だけだと「絵が1枚も出ていない」も通ってしまう。
     */
+    const c = got.look.corner;
     check(
-      '直せない人に、切り取り線と覆いを見せない',
-      !!got.look.corner && got.look.corner[3] < 10,
-      got.look.corner ? `四隅 ${got.look.corner.join(',')}` : '絵が無い',
+      '直せない人には、切ったあとの姿を見せる',
+      !!c && c.out[3] < 10 && c.in[3] > 240 && c.rim === 0,
+      c
+        ? `四隅 ${c.out.join(',')} / まるの中 ${c.in.join(',')} / ふちの白い点 ${c.rim}`
+        : '絵が無い',
     );
     check('名前を打てば、絵に出る', got.gold > 100, `金の画素 ${got.gold}`);
     check('名前を打ったら保存できる', got.blocked === false && !!got.icon);
