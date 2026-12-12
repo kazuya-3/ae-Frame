@@ -22,11 +22,30 @@ import { Segmented, Slider, Toggle } from './ui';
 import type { Plate } from '../lib/recipe';
 import { PLATE_BASE_SIZE, PLATE_FONTS, startPlate } from '../lib/plate';
 
-/** 字の色。自由な色にはしていない（決めることを増やさない） */
+/**
+ * 字の色。
+ *
+ * 自由な色にはしていない。色を選び放題にすると、フレームの絵から
+ * 浮いた色をそのまま焼いてしまう人が必ず出る（そして気づくのは
+ * アイコンにしたあと）。フレームの絵柄に乗りやすい色だけを並べる。
+ *
+ * 白・黒・金はいちばん使うので先頭。あとは桃・水・紫を足した。
+ * 名前は1文字にそろえてある。札が細くなっても読めるように。
+ */
+/**
+ * 並べる順。まるい（既定）→ かくばった → 明朝 → ふとい → てがき。
+ * 使う人が多そうなものから。PLATE_FONTS の鍵の順に頼らないのは、
+ * あとから足したものが途中に挟まっても並びが動かないようにするため。
+ */
+const FONT_CHOICES: Plate['font'][] = ['round', 'gothic', 'mincho', 'pop', 'hand'];
+
 const COLORS: { value: string; label: string }[] = [
   { value: '#ffffff', label: '白' },
   { value: '#111114', label: '黒' },
   { value: '#f0c66b', label: '金' },
+  { value: '#ff8fb1', label: '桃' },
+  { value: '#7fd8e8', label: '水' },
+  { value: '#b38cf0', label: '紫' },
 ];
 
 export function PlateFields({
@@ -185,37 +204,49 @@ export function PlateFields({
           </div>
           <Segmented<NonNullable<Plate['board']>>
             ariaLabel="名前のしたじき"
+            wrap
             value={plate.board ?? 'none'}
             onChange={(board) => setPlate((p) => (p ? { ...p, board } : p))}
             options={[
               { value: 'none', label: 'なし' },
               { value: 'dark', label: '黒い板' },
               { value: 'light', label: '白い板' },
+              { value: 'band-dark', label: '黒い帯' },
+              { value: 'band-light', label: '白い帯' },
             ]}
           />
           <p className="field__note">
             フレームに<b>名前を書く帯がもともと在る</b>なら「なし」。
             無いフレームでは、板をしくと読めるようになります。
+            <br />
+            「帯」は<b>端から端まで</b>通ります。板は名前の長さに合わせて縮みます。
           </p>
 
           <div className="field__row">
             <span className="field__label">字体</span>
           </div>
+          {/*
+            選んだものが、すぐ上の絵に出る。字体の見本をここに並べると、
+            並べたぶんだけ字体を取りにいくことになるので、見本は出さない。
+            （取りにいくのは、選んだ1つだけ）
+          */}
           <Segmented<Plate['font']>
             ariaLabel="字体"
+            wrap
             value={plate.font}
             onChange={(font) => setPlate((p) => (p ? { ...p, font } : p))}
-            options={[
-              { value: 'round', label: PLATE_FONTS.round.label },
-              { value: 'gothic', label: PLATE_FONTS.gothic.label },
-            ]}
+            options={FONT_CHOICES.map((value) => ({ value, label: PLATE_FONTS[value].label }))}
           />
+          <p className="field__note">
+            えらんだ字体だけを取りにいきます。<b>切り替えると少し待ちます。</b>
+          </p>
 
           <div className="field__row">
             <span className="field__label">字の色</span>
           </div>
           <Segmented<string>
             ariaLabel="字の色"
+            wrap
             value={plate.color}
             onChange={(color) => setPlate((p) => (p ? { ...p, color } : p))}
             options={COLORS}
@@ -226,6 +257,7 @@ export function PlateFields({
           </div>
           <Segmented<Plate['edge']>
             ariaLabel="ふちどり"
+            wrap
             value={plate.edge}
             onChange={(edge) => setPlate((p) => (p ? { ...p, edge } : p))}
             options={[

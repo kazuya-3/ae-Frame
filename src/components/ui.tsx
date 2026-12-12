@@ -124,6 +124,7 @@ export function Slider({
   note,
   defaultValue,
   curve = 'linear',
+  onGrab,
 }: {
   label: string;
   value: number;
@@ -154,6 +155,22 @@ export function Slider({
    * 等間隔に落とす。
    */
   curve?: 'linear' | 'geometric';
+  /**
+   * レールを引いているあいだ、「いま何をいくつにしているか」を外へ渡す。
+   * 離したら null。
+   *
+   * ── なぜ要るのか ──
+   *
+   * 携帯では、つまみの名前と数字が**先に画面の外へ出ていく**。
+   * プレビューは上に貼り付いているので、送ったさきに残るのはレールだけ。
+   * 何を動かしているのかも、いくつなのかも分からないまま引くことになる。
+   * 実際に画面を撮って並べたら、名前の無いレールが浮いていた。
+   *
+   * 受け取る側（位置あわせの画面）は、これをプレビューの中の札に出す。
+   * 札は貼り付いた絵の中にいるので、**どこまで送っても見えている**。
+   * 画面に新しいものを足さずに済む。
+   */
+  onGrab?: (text: string | null) => void;
 }) {
   const id = useId();
   /*
@@ -189,6 +206,15 @@ export function Slider({
   };
 
   const changed = defaultValue !== undefined && value !== defaultValue;
+
+  /* 引いているあいだだけ、札に出す文字を作る */
+  const grabbed = useRef(false);
+  const say = (v: number) => `${label} ${format ? format(v) : v}`;
+  const release = () => {
+    if (!grabbed.current) return;
+    grabbed.current = false;
+    onGrab?.(null);
+  };
 
   return (
     <div className="field">
@@ -245,10 +271,26 @@ export function Slider({
         step={geo ? 1 : step}
         value={toPos(value)}
         aria-valuetext={geo ? String(format ? format(value) : value) : undefined}
-        onPointerDown={unlockAudio}
+        onPointerDown={() => {
+          unlockAudio();
+          grabbed.current = true;
+          onGrab?.(say(value));
+          /*
+            離したのは窓ぜんたいで聞く。
+
+            レールは**ブラウザ自身がポインタを取る**ので、こちらから
+            setPointerCapture を足すと、その場で lostpointercapture が来て
+            「もう離した」ことにされる（実際そうなって、札が一度も出なかった）。
+            レールの外で指を離すこともあるので、窓で聞くほうが確か。
+          */
+          addEventListener('pointerup', release, { once: true });
+          addEventListener('pointercancel', release, { once: true });
+        }}
+        onKeyUp={release}
         onChange={(e) => {
           const next = fromPos(Number(e.target.value));
           setTyping(null);
+          if (grabbed.current) onGrab?.(say(next));
           if (next === value) return; // 位置は動いたが実寸は同じ。音まで鳴らさない
           play('tick');
           onChange(next);
@@ -266,14 +308,27 @@ export function Segmented<T extends string>({
   options,
   onChange,
   ariaLabel,
+  /**
+   * えらぶものが多いときに、折り返して並べる。
+   *
+   * 1本の帯のままだと、選べるものが増えるほど1つが細くなる。
+   * 携帯の幅（324px）で6つ並べると1つ54px、字が2文字でもう詰まる。
+   * 押しまちがいは「読めない」より直しにくいので、折り返す。
+   */
+  wrap = false,
 }: {
   value: T;
   options: { value: T; label: string }[];
   onChange: (v: T) => void;
   ariaLabel?: string;
+  wrap?: boolean;
 }) {
   return (
-    <div className="segmented" role="group" aria-label={ariaLabel}>
+    <div
+      className={wrap ? 'segmented segmented--wrap' : 'segmented'}
+      role="group"
+      aria-label={ariaLabel}
+    >
       {options.map((o) => (
         <button
           key={o.value}

@@ -23,15 +23,68 @@
 import type { Plate } from './recipe';
 
 /**
- * 字体。2つだけにしてある。
+ * 字体。
  *
- * 丸ゴシックだけだと、銀色の細い飾り枠のようなフレームに合わない。
- * かといって選択肢を増やすと、配る人が決めることが増える。
+ * はじめは2つだけにしていた（決めることを増やさないため）。
+ * ただフレームの絵柄の幅は、こちらが思うより広い。ゆるいイラストにも、
+ * 和風の枠にも、太いロゴ調にも、同じ丸ゴシックしか乗らないのでは
+ * 「**そろう**」の前に「合わない」で終わる。5つに増やした。
+ *
+ * ── `weight` を字体ごとに持つ理由 ──
+ *
+ * Google Fonts には、太さの軸を持たない字体がある（Dela Gothic One、
+ * Yusei Magic はどちらも 400 だけ）。そこへ `700` を頼んでも、
+ * 取り寄せも `document.fonts.check` も**通ってしまう**。止まらない。
+ * 代わりにブラウザが**太字をでっち上げる**（合成ボールド）。
+ *
+ * 測った。Chromium で `な` を 100px で描いたときの墨の画素：
+ *
+ *   Dela Gothic One   400 → 5126   700 → 6041（+18%）
+ *   Yusei Magic       400 → 2350   700 → 3166（+35%）
+ *
+ * 字送りは同じで、太らせかただけが違う。そしてこのでっち上げかたは
+ * ブラウザごとに違う。**この道具が売っている「そろう」が、
+ * いちばん目立つところで崩れる**。だから太さは字体ごとに持って、
+ * 描くときも確かめるときも、その字体が実際に持っている値を使う。
  */
-export const PLATE_FONTS: Record<Plate['font'], { label: string; family: string; css: string }> = {
-  round: { label: 'まるい', family: 'Zen Maru Gothic', css: 'Zen+Maru+Gothic:wght@700' },
-  gothic: { label: 'かくばった', family: 'Noto Sans JP', css: 'Noto+Sans+JP:wght@700' },
+export const PLATE_FONTS: Record<
+  Plate['font'],
+  { label: string; family: string; css: string; weight: number }
+> = {
+  round: {
+    label: 'まるい',
+    family: 'Zen Maru Gothic',
+    css: 'Zen+Maru+Gothic:wght@700',
+    weight: 700,
+  },
+  gothic: { label: 'かくばった', family: 'Noto Sans JP', css: 'Noto+Sans+JP:wght@700', weight: 700 },
+  mincho: {
+    label: '明朝',
+    family: 'Shippori Mincho B1',
+    css: 'Shippori+Mincho+B1:wght@700',
+    weight: 700,
+  },
+  pop: { label: 'ふとい', family: 'Dela Gothic One', css: 'Dela+Gothic+One', weight: 400 },
+  hand: { label: 'てがき', family: 'Yusei Magic', css: 'Yusei+Magic', weight: 400 },
 };
+
+/**
+ * 知らない字体の名前が来たときの受け止め。
+ *
+ * 配ったフレームは世に出たら戻ってこない。いつか字体を1つ減らしたとき、
+ * その名前の入ったフレームは残り続ける。`PLATE_FONTS[知らない名前]` は
+ * `undefined` なので、そのまま使うと**フレームごと開けなくなる**。
+ * 字体が違うだけで開けないのは割に合わないので、`round` で描く。
+ */
+function fontOf(font: Plate['font']) {
+  return PLATE_FONTS[font] ?? PLATE_FONTS.round;
+}
+
+/** canvas と fonts.check の両方に渡す、同じ書きかたの指定 */
+function fontSpec(font: Plate['font'], px: number) {
+  const f = fontOf(font);
+  return `${f.weight} ${px}px "${f.family}", sans-serif`;
+}
 
 /**
  * 置きはじめの字の高さ。大きさのつまみは、ここを 100% として動く。
@@ -41,7 +94,7 @@ export const PLATE_BASE_SIZE = 86;
 
 export function plateFamily(font: Plate['font']) {
   // 取れなかったときに何も出ないほうが困るので、地の字体も後ろに置く
-  return `"${PLATE_FONTS[font].family}", sans-serif`;
+  return `"${fontOf(font).family}", sans-serif`;
 }
 
 /*
@@ -77,7 +130,7 @@ function askForFont(font: Plate['font']): Promise<boolean> {
   const waiting = new Promise<boolean>((resolve) => {
     const link = document.createElement('link');
     link.rel = 'stylesheet';
-    link.href = `https://fonts.googleapis.com/css2?family=${PLATE_FONTS[font].css}&display=swap`;
+    link.href = `https://fonts.googleapis.com/css2?family=${fontOf(font).css}&display=swap`;
     link.addEventListener('load', () => resolve(true));
     link.addEventListener('error', () => resolve(false));
     document.head.appendChild(link);
@@ -107,8 +160,9 @@ export async function platefontReady(font: Plate['font'], text: string): Promise
   if (!(await askForFont(font))) return false;
   try {
     // 大きさは何でもよい。要るのは「この字が、この字体で描けるか」だけ。
-    await document.fonts.load(`700 100px "${PLATE_FONTS[font].family}"`, text);
-    return document.fonts.check(`700 100px "${PLATE_FONTS[font].family}"`, text);
+    // 太さは字体ごとのものを使う（持っていない太さを訊くと、届いても false になる）
+    await document.fonts.load(fontSpec(font, 100), text);
+    return document.fonts.check(fontSpec(font, 100), text);
   } catch {
     // 字体のファイル（fonts.gstatic.com）だけ届かなかったとき。load がここに来る
     return false;
@@ -121,8 +175,8 @@ export async function platefontReady(font: Plate['font'], text: string): Promise
  * `k` は書き出し（EXPORT_SIZE）から、いま描いている大きさへの倍率。
  * プレビューでも書き出しでも同じ絵になるように、すべてここを通す。
  *
- * **板そのものは描かない。** フレームの絵にもう描いてある（リボンに日付、など）。
- * こちらでも箱を描くと二重になる。描くのは字だけ。
+ * 板（したじき）は、配る人が「しく」と決めたときだけ描く。既定は `none`。
+ * フレームの絵にもう帯が描いてあることが多く、そこへ重ねると二重になるため。
  */
 export function drawPlate(
   ctx: CanvasRenderingContext2D,
@@ -137,7 +191,7 @@ export function drawPlate(
   ctx.save();
   ctx.translate(size / 2 + plate.x * k, size / 2 + plate.y * k);
   ctx.rotate((plate.rotation * Math.PI) / 180);
-  ctx.font = `700 ${plate.size * k}px ${plateFamily(plate.font)}`;
+  ctx.font = fontSpec(plate.font, plate.size * k);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
@@ -148,7 +202,8 @@ export function drawPlate(
     切り落とすと、長い名前の人だけ自分の名前が欠けた絵を持たされる。
   */
   const over = ctx.measureText(name).width / (plate.width * k);
-  if (over > 1) ctx.scale(1 / over, 1 / over);
+  const shrink = over > 1 ? 1 / over : 1;
+  if (over > 1) ctx.scale(shrink, shrink);
 
   /*
     字の下にしく板。
@@ -164,11 +219,21 @@ export function drawPlate(
     飾りは板の下まで続いていることが多く、真っ黒で抜くと切り貼りに見える。
   */
   if (plate.board && plate.board !== 'none') {
-    const bw = ctx.measureText(name).width + plate.size * k * 0.9;
-    const bh = plate.size * k * 1.5;
-    ctx.fillStyle = plate.board === 'dark' ? 'rgba(17,17,20,0.72)' : 'rgba(255,255,255,0.84)';
+    const band = plate.board === 'band-dark' || plate.board === 'band-light';
+    const dark = plate.board === 'dark' || plate.board === 'band-dark';
+    /*
+      「帯」は絵の端から端まで。
+
+      ここは縮めたあとの座標なので、見た目で端まで届かせるには
+      縮めたぶんだけ長くする（`/ shrink`）。左右へずらしてあっても、
+      まわしてあっても足りるように、画面2枚ぶんの長さを引いておく。
+      はみ出したぶんは、まるく切りぬくときに落ちる。
+    */
+    const bw = band ? (size * 2) / shrink : ctx.measureText(name).width + plate.size * k * 0.9;
+    const bh = plate.size * k * (band ? 1.6 : 1.5);
+    ctx.fillStyle = dark ? 'rgba(17,17,20,0.72)' : 'rgba(255,255,255,0.84)';
     ctx.beginPath();
-    if (typeof ctx.roundRect === 'function') {
+    if (!band && typeof ctx.roundRect === 'function') {
       ctx.roundRect(-bw / 2, -bh / 2, bw, bh, bh / 2);
     } else {
       ctx.rect(-bw / 2, -bh / 2, bw, bh);

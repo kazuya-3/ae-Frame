@@ -108,7 +108,15 @@ export type Plate = {
    * 名前の長さは人それぞれで、こちらからは短くしてくれと言えない。
    */
   width: number;
-  font: 'round' | 'gothic';
+  /**
+   * 字体。
+   *
+   * あとから `mincho` `pop` `hand` を足した。足すぶんには、配ったあとの
+   * フレームは何も変わらない（前からあるフレームは `round` か `gothic`）。
+   * **減らすのは別**。消した名前の入ったフレームが世に出たままになるので、
+   * 読む側は知らない名前を `round` として扱う（lib/plate.ts の fontOf）。
+   */
+  font: 'round' | 'gothic' | 'mincho' | 'pop' | 'hand';
   /**
    * 字の下にしく板。
    *
@@ -122,7 +130,7 @@ export type Plate = {
    * 既定は `none`。帯のあるフレームでは、いままでどおり二重にならない。
    * 省いてよい鍵にしてあるので、これより前に配られたフレームは `none` と同じ。
    */
-  board?: 'none' | 'dark' | 'light';
+  board?: 'none' | 'dark' | 'light' | 'band-dark' | 'band-light';
   /** #rrggbb */
   color: string;
   /** 板の色と字の色が近いときに、読めなくなるのを防ぐ */

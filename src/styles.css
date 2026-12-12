@@ -897,6 +897,37 @@ input[type='range']:active::-webkit-slider-thumb {
   background: var(--ink);
 }
 
+/*
+  えらぶものが多いとき（字体5つ・字の色6つ・したじき5つ）。
+
+  1本の帯のままだと、増えたぶんだけ1つが細くなる。携帯の幅では
+  6つ並べて1つ 54px、2文字でもう詰まる。帯をほどいて、
+  ひと粒ずつの札にして折り返す。1つの幅は 84px を下まわらない。
+*/
+.segmented--wrap {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: 8px;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+  background: transparent;
+  box-shadow: none;
+}
+
+.segmented--wrap .segmented__btn,
+.segmented--wrap .segmented__btn:last-child {
+  border: var(--lw) solid var(--line);
+  border-radius: 999px;
+  background: var(--paper-2);
+  box-shadow: var(--shadow-sm);
+}
+
+.segmented--wrap .segmented__btn[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
 /* ---------- 折りたたみ（くわしい設定） ---------- */
 
 .disclosure {
@@ -1183,6 +1214,19 @@ input[type='range']:active::-webkit-slider-thumb {
   box-shadow: var(--shadow-sm);
   pointer-events: none;
   animation: hint-float 2.6s ease-in-out infinite;
+}
+
+/*
+  名前を置いているあいだは、札を上へ。
+
+  名前は絵の下のほうに出る（穴のすぐ下が置きはじめ）。札も下に出る。
+  携帯の絵は 324px しかないので、**動かしている名前が札で隠れる**。
+  実際そうなった。動かす相手が名前のあいだだけ、札を上へ移す。
+*/
+.stage__hint--top,
+.stage__coach--top {
+  bottom: auto;
+  top: 10px;
 }
 
 @keyframes hint-float {
