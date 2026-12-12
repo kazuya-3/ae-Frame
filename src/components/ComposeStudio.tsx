@@ -461,6 +461,20 @@ export function ComposeStudio({
     setTarget((cur) => (hasPlate ? 'plate' : cur === 'plate' ? 'photo' : cur));
   }, [hasPlate, lock]);
 
+  /*
+    レールを引いているあいだ、何をいくつにしているかを絵の中の札に出す。
+
+    ── 直したのは「何をいじっているのか分からない」こと ──
+
+    携帯では、つまみの名前と数字（「かたむき 0°」）が、引いているうちに
+    画面の外へ出ていく。プレビューは上に貼り付いているので、
+    送ったさきに残っているのは**レールだけ**。名前の無いレールを引く。
+
+    札は貼り付いた絵の中にいるので、どこまで送っても見えている。
+    そこへ出せば、画面に新しいものを足さずに済む。
+  */
+  const [grabbed, setGrabbed] = useState<string | null>(null);
+
   const t = target === 'frame' ? frameT : target === 'plate' ? plateT : photoT;
   const setT = target === 'frame' ? setFrameT : target === 'plate' ? setPlateT : setPhotoT;
 
@@ -875,6 +889,7 @@ export function ComposeStudio({
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, [scheduleRender]);
+
 
   /*
     打った字が、その字体で描ける状態になるまで待つ。
@@ -1394,14 +1409,32 @@ export function ComposeStudio({
         >
           <canvas ref={canvasRef} />
 
-          {/* 触るまでは、何ができるかを大きく出しておく。触ったら邪魔なので消す。 */}
-          {!touched ? (
-            <span className="stage__coach">
+          {/*
+            触るまでは、何ができるかを大きく出しておく。触ったら邪魔なので消す。
+
+            ── 名前を置いているときは、上に出す ──
+
+            札はどちらも絵の下のほうに出る。名前の置きはじめも絵の下
+            （穴のすぐ下）なので、**いま動かしているものが札で隠れる**。
+            携帯だと絵が 324px しかないので、ちょうど重なる。
+            名前を動かしているあいだだけ、札を上へ移す。
+          */}
+          {grabbed ? (
+            /* つまみを引いているあいだは、それが最優先。数字ごと出す */
+            <span
+              className={target === 'plate' ? 'stage__hint stage__hint--top' : 'stage__hint'}
+              /* 引くたびに読み上げが割りこまないように、札は目で見るだけのもの */
+              aria-hidden="true"
+            >
+              {grabbed}
+            </span>
+          ) : !touched ? (
+            <span className={target === 'plate' ? 'stage__coach stage__coach--top' : 'stage__coach'}>
               <IconMove size={20} />
               指でうごかす／2本でひろげて大きさ
             </span>
           ) : (
-            <span className="stage__hint">
+            <span className={target === 'plate' ? 'stage__hint stage__hint--top' : 'stage__hint'}>
               {target === 'crop'
                 ? '切りぬく場所をあわせています'
                 : target === 'photo'
@@ -1618,6 +1651,7 @@ export function ComposeStudio({
           狙えないまま「−」を何回も押すことになっていた。
         */}
         <Slider
+          onGrab={setGrabbed}
           label={
             target === 'frame'
               ? 'フレームの大きさ'
@@ -1636,6 +1670,7 @@ export function ComposeStudio({
         {/* かたむきが固定されているなら、つまみごと消す */}
         {(!lock || lock.rotate) && (
           <Slider
+            onGrab={setGrabbed}
             label="かたむき"
             value={Math.round(t.rotation)}
             defaultValue={0}
@@ -1709,6 +1744,7 @@ export function ComposeStudio({
           */}
           {shape !== 'fill' && photo.height > photo.width && (
             <Slider
+              onGrab={setGrabbed}
               label="どこを切りぬくか（たて）"
               value={Math.round(crop.y * 100)}
               defaultValue={0}
@@ -1723,6 +1759,7 @@ export function ComposeStudio({
           )}
           {shape !== 'fill' && photo.width > photo.height && (
             <Slider
+              onGrab={setGrabbed}
               label="どこを切りぬくか（よこ）"
               value={Math.round(crop.x * 100)}
               defaultValue={0}

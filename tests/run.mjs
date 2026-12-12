@@ -1198,7 +1198,7 @@ try {
       await page.waitForTimeout(1800);
       await page
         .getByRole('group', { name: '字の色' })
-        .getByRole('button', { name: '金' })
+        .getByRole('button', { name: opts.color ?? '金', exact: true })
         .click();
       await page.waitForTimeout(300);
 
@@ -1208,6 +1208,15 @@ try {
           .getByRole('button', { name: opts.board, exact: true })
           .click();
         await page.waitForTimeout(300);
+      }
+
+      if (opts.font) {
+        await page
+          .getByRole('group', { name: '字体' })
+          .getByRole('button', { name: opts.font, exact: true })
+          .click();
+        // 新しい字体を取りにいくので、間に合うまで待つ
+        await page.waitForTimeout(2200);
       }
 
       if (up) {
@@ -1564,6 +1573,191 @@ try {
         'したじきを黒にして配ると、もらった人の絵にも板が出る',
         !!boarded.file && grew > 500,
         `暗い画素 ${got.dark} → ${gotBoard.dark}（+${grew}）`,
+      );
+    }
+
+    /*
+      あとから増やした素材（字体5つ・色6つ・したじき5つ）。
+
+      増やしたぶんは、増やしたぶんだけ壊れる口が増える。見張るのは3つ。
+    */
+    {
+      const page = await browser.newPage({ viewport: PHONE });
+      await page.route('**huggingface.co/**', (r) => r.abort());
+      await page.route('**cdn.jsdelivr.net/**', (r) => r.abort());
+      await page.goto(BASE, { waitUntil: 'networkidle' });
+      await page
+        .getByRole('button', { name: 'はじめる' })
+        .click()
+        .catch(() => {});
+      await page.setInputFiles('input[type=file]', join(FIXTURES, 'photo-mark.png'));
+      await page.waitForTimeout(600);
+      await page.getByRole('button', { name: /つぎへ：フレームをえらぶ/ }).click();
+      await page.waitForTimeout(400);
+      await page.setInputFiles('input[type=file]', join(FIXTURES, 'neon.png'));
+      await page.waitForTimeout(4000);
+      await page.getByRole('button', { name: /これでOK/ }).click();
+      await page.waitForTimeout(1300);
+      await page.getByRole('button', { name: /まるく切りぬく/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole('button', { name: 'まる', exact: true }).click();
+      await page.waitForTimeout(250);
+      await page.getByRole('button', { name: /名前の欄はつけない/ }).click();
+      await page.waitForTimeout(250);
+      await page.getByLabel('見本の名前').fill('なまえ');
+      await page.waitForTimeout(1800);
+      await page
+        .getByRole('group', { name: '字の色' })
+        .getByRole('button', { name: '金', exact: true })
+        .click();
+      await page.waitForTimeout(300);
+      await page
+        .getByRole('group', { name: 'ふちどり' })
+        .getByRole('button', { name: 'なし', exact: true })
+        .click();
+      await page.waitForTimeout(400);
+
+      /*
+        字体を押すたびに、取りにいって・描き直して・保存できる状態に戻るか。
+
+        ここが戻らない字体が1つでもあると、その字体を選んだ人は
+        **永久に保存できない画面**に座ることになる。止まったことにも
+        気づけない（ボタンが灰色のままなだけ）ので、機械で見る。
+      */
+      const shapes = [];
+      let stuck = null;
+      for (const label of ['まるい', 'かくばった', '明朝', 'ふとい', 'てがき']) {
+        await page
+          .getByRole('group', { name: '字体' })
+          .getByRole('button', { name: label, exact: true })
+          .click();
+        await page.waitForTimeout(2600);
+        const g = await goldOf(page);
+        const blocked = await page
+          .getByRole('button', { name: /画像をほぞんする/ })
+          .isDisabled();
+        if (blocked) stuck = label;
+        shapes.push({ label, n: g.n, span: g.span });
+      }
+      check(
+        'ふえた字体は、どれも取りにいけて、保存もできる',
+        stuck === null && shapes.every((s) => s.n > 100),
+        stuck
+          ? `「${stuck}」で保存できないまま`
+          : shapes.map((s) => `${s.label} ${s.n}`).join(' / '),
+      );
+      /* 5つが本当に別の字体か（全部同じなら、取り寄せが効いていない） */
+      const widths = new Set(shapes.map((s) => Math.round(s.span * 1000)));
+      check(
+        '5つの字体は、どれも違う形で出る',
+        widths.size >= 4,
+        shapes.map((s) => `${s.label} 幅${(s.span * 1080).toFixed(0)}px`).join(' / '),
+      );
+
+      /*
+        太さを持たない字体（ふとい・てがきは 400 だけ）を、
+        **ブラウザにでっち上げさせない。**
+
+        700 を頼んでも取り寄せも check も通ってしまうので、止まらない。
+        代わりにブラウザが勝手に太らせる。その太らせかたはブラウザごとに
+        違うので、そろわなくなる。Chromium では墨が 18〜35% 増える。
+
+        同じ字を、同じ大きさで、400 と 700 で別に描いて数えてから、
+        画面に出ている名前がどちらに近いかを見る。
+      */
+      await page
+        .getByRole('group', { name: '字体' })
+        .getByRole('button', { name: 'ふとい', exact: true })
+        .click();
+      await page.waitForTimeout(2600);
+      const faux = await page.evaluate(async () => {
+        const c = document.querySelector('.stage canvas');
+        const k = c.width / 1080;
+        // 置きはじめの字の高さ（PLATE_BASE_SIZE）
+        const px = 86 * k;
+        const ref = (weight) => {
+          const o = document.createElement('canvas');
+          o.width = c.width;
+          o.height = c.height;
+          const x = o.getContext('2d');
+          x.font = `${weight} ${px}px "Dela Gothic One", sans-serif`;
+          x.textAlign = 'center';
+          x.textBaseline = 'middle';
+          x.fillStyle = '#000';
+          x.fillText('なまえ', o.width / 2, o.height / 2);
+          const d = x.getImageData(0, 0, o.width, o.height).data;
+          let n = 0;
+          for (let i = 3; i < d.length; i += 4) if (d[i] > 200) n++;
+          return n;
+        };
+        return { w400: ref(400), w700: ref(700) };
+      });
+      const ink = (await goldOf(page)).n;
+      const near400 = Math.abs(ink - faux.w400);
+      const near700 = Math.abs(ink - faux.w700);
+      check(
+        '太さを持たない字体を、でっち上げの太字にしない',
+        faux.w700 > faux.w400 * 1.05 && near400 < near700,
+        `画面 ${ink} / 400 で描くと ${faux.w400} / 700 で描くと ${faux.w700}`,
+      );
+
+      /*
+        「帯」は端から端まで。板は名前の長さに合わせて縮む。
+        同じ名前で比べて、帯のほうがずっと広くなければ、通っていない。
+      */
+      const widest = () =>
+        page.evaluate(() => {
+          const c = document.querySelector('.stage canvas');
+          const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+          let best = 0;
+          for (let y = 0; y < c.height; y++) {
+            let run = 0;
+            for (let x = 0; x < c.width; x++) {
+              const i = (y * c.width + x) * 4;
+              const dark = d[i + 3] > 200 && d[i] < 90 && d[i + 1] < 90 && d[i + 2] < 95;
+              run = dark ? run + 1 : 0;
+              if (run > best) best = run;
+            }
+          }
+          return best / c.width;
+        });
+      await page
+        .getByRole('group', { name: '名前のしたじき' })
+        .getByRole('button', { name: '黒い板', exact: true })
+        .click();
+      await page.waitForTimeout(500);
+      const plank = await widest();
+      await page
+        .getByRole('group', { name: '名前のしたじき' })
+        .getByRole('button', { name: '黒い帯', exact: true })
+        .click();
+      await page.waitForTimeout(500);
+      const band = await widest();
+      check(
+        '「帯」は絵の端から端まで通る',
+        band > 0.92 && band > plank + 0.2,
+        `帯 ${(band * 100).toFixed(0)}% / 板 ${(plank * 100).toFixed(0)}%`,
+      );
+      await page.close();
+    }
+
+    /*
+      ふえた素材も、配る人ともらう人で1バイト違わないこと。
+
+      素材を足すたびに、渡す道のどこかで1つ落とす危険が増える。
+      いちばん新しい組み合わせ（てがき・桃・白い帯）で、もう一度往復させる。
+    */
+    {
+      const fresh = await give(0, { font: 'てがき', color: '桃', board: '白い帯' });
+      const back = await take(fresh.file, 'なまえ');
+      const same =
+        !!back.icon &&
+        !!fresh.icon &&
+        Buffer.compare(readFileSync(back.icon), readFileSync(fresh.icon)) === 0;
+      check(
+        'ふえた素材でも、配る人ともらう人の仕上がりが一致する',
+        same,
+        same ? '1バイト違わない' : 'ちがう',
       );
     }
   }
@@ -3433,6 +3627,136 @@ try {
       );
       await page.close();
     }
+  }
+
+  /*
+    携帯で、いま何をしているかが見えること。
+
+    ── 直したのは、画面を撮って並べて分かった2つ ──
+
+    (1) つまみの名前と数字が、引いているうちに画面の外へ出ていく。
+        プレビューは上に貼り付いているので、送ったさきに残るのは**レールだけ**。
+        何を動かしているのかも、いくつなのかも分からないまま引くことになる。
+        → 引いているあいだ、絵の中の札に「かたむき 48°」と出す。
+          札は貼り付いた絵の中にいるので、どこまで送っても見えている。
+
+    (2) 名前を置くとき、その名前が札で隠れる。
+        札は絵の下に出る。名前の置きはじめも絵の下（穴のすぐ下）。
+        携帯の絵は 324px しかないので、ちょうど重なっていた。
+        → 名前を動かしているあいだだけ、札を上へ移す。
+
+    どちらも「携帯だと見えない」たぐいなので、**携帯の幅で**見る。
+  */
+  console.log('\n■ 携帯で、いま何をしているかが見えること');
+  {
+    const page = await browser.newPage({ viewport: PHONE });
+    await page.route('**huggingface.co/**', (r) => r.abort());
+    await page.route('**cdn.jsdelivr.net/**', (r) => r.abort());
+    await page.goto(BASE, { waitUntil: 'networkidle' });
+    await page
+      .getByRole('button', { name: 'はじめる' })
+      .click()
+      .catch(() => {});
+    await page.setInputFiles('input[type=file]', join(FIXTURES, 'photo-mark.png'));
+    await page.waitForTimeout(500);
+    await page.getByRole('button', { name: /つぎへ：フレームをえらぶ/ }).click();
+    await page.waitForTimeout(250);
+    await page.setInputFiles('input[type=file]', join(FIXTURES, 'neon.png'));
+    await page.waitForTimeout(4000);
+    await page.getByRole('button', { name: /これでOK/ }).click();
+    await page.waitForTimeout(1500);
+
+    const pill = () =>
+      page.evaluate(() => {
+        const h = document.querySelector('.card--studio .stage__hint, .card--studio .stage__coach');
+        return h ? h.textContent.trim() : null;
+      });
+
+    /*
+      レールを**台の下**へ送ってから押す。
+
+      台は貼り付いていて不透明なので、裏に入ったレールを押しても
+      押したことになるのは台のほう。そこを間違えると、
+      札が出ないのを「出ない」と読んでしまう（実際そう読んだ）。
+    */
+    await page.evaluate(() => {
+      const rail = document.querySelector('.card--studio .stack input[type=range]');
+      const dock = document.querySelector('.card--studio .stage').closest('.stage-dock');
+      scrollBy(0, rail.getBoundingClientRect().top - (dock.getBoundingClientRect().bottom + 60));
+    });
+    await page.waitForTimeout(350);
+    const rail = page.locator('.card--studio .stack input[type=range]').first();
+    const r = await rail.boundingBox();
+    await page.mouse.move(r.x + r.width * 0.5, r.y + r.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(r.x + r.width * 0.64, r.y + r.height / 2, { steps: 6 });
+    await page.waitForTimeout(300);
+    const held = await pill();
+    check(
+      'つまみを引いているあいだ、何をいくつにしているかが絵に出る',
+      /写真の大きさ\s*\d+%/.test(held ?? ''),
+      `札「${held}」`,
+    );
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    const let_go = await pill();
+    check(
+      '離したら、札はもとの案内にもどる',
+      !/写真の大きさ/.test(let_go ?? ''),
+      `札「${let_go}」`,
+    );
+
+    /*
+      名前と札が重ならないこと。
+
+      「上に出す」だけを見ても足りない。名前のほうが上に行けば同じこと。
+      両方の場所を測って、**重なっていない**ことを見る。
+    */
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.getByRole('button', { name: /名前の欄はつけない/ }).click();
+    await page.waitForTimeout(300);
+    await page.getByLabel('見本の名前').fill('なまえ');
+    await page.waitForTimeout(2200);
+    await page
+      .getByRole('group', { name: '字の色' })
+      .getByRole('button', { name: '金', exact: true })
+      .click();
+    await page.waitForTimeout(500);
+    const lap = await page.evaluate(() => {
+      const stage = document.querySelector('.card--studio .stage');
+      const c = stage.querySelector('canvas');
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let top = 1e9;
+      let bottom = -1;
+      let n = 0;
+      for (let y = 0; y < c.height; y++) {
+        for (let x = 0; x < c.width; x++) {
+          const i = (y * c.width + x) * 4;
+          if (d[i] > 190 && d[i + 1] > 150 && d[i + 1] < 230 && d[i + 2] < 150 && d[i + 3] > 200) {
+            n++;
+            if (y < top) top = y;
+            if (y > bottom) bottom = y;
+          }
+        }
+      }
+      const s = stage.getBoundingClientRect();
+      const h = document.querySelector('.card--studio .stage__hint, .card--studio .stage__coach');
+      const p = h.getBoundingClientRect();
+      // 札の場所を、canvas の画素にそろえる
+      const k = c.height / s.height;
+      return {
+        n,
+        name: [Math.round(top), Math.round(bottom)],
+        pill: [Math.round((p.top - s.top) * k), Math.round((p.bottom - s.top) * k)],
+      };
+    });
+    const clear = lap.n > 50 && (lap.pill[1] < lap.name[0] || lap.pill[0] > lap.name[1]);
+    check(
+      '名前を置いているあいだ、札が名前にかぶらない',
+      clear,
+      `名前 ${lap.name[0]}〜${lap.name[1]} / 札 ${lap.pill[0]}〜${lap.pill[1]}（金の画素 ${lap.n}）`,
+    );
+    await page.close();
   }
 
   /*
