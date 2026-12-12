@@ -1809,7 +1809,6 @@ try {
     const NO_LOOK = {
       cards: '',
       dots: [],
-      corner: null,
       still: false,
       grabbable: false,
       coach: false,
@@ -1850,40 +1849,6 @@ try {
             まるの外がわが暗くされているか（切り取り線と、消える範囲の覆い）。
             四隅の1点を見れば分かる。暗くされていれば、そこは半分黒く沈む。
           */
-          corner: (() => {
-            const c = nodes('.stage canvas')[0];
-            if (!c) return null;
-            const g = c.getContext('2d');
-            const at = (x, y) => {
-              const d = g.getImageData(x, y, 1, 1).data;
-              return [d[0], d[1], d[2], d[3]];
-            };
-            /*
-              ふちのすぐ内がわに、白い点線が残っていないか。
-
-              切りぬいてしまえば覆いは消えるが、**切り取り線だけは
-              まるの内がわに引いてあるので生き残る。**
-              絵そのものはここでは透けているので、白い不透明な画素が
-              並んでいたら、それは線。
-            */
-            const px = g.getImageData(0, 0, c.width, c.height).data;
-            const r = c.width / 2;
-            let rim = 0;
-            for (let y = 0; y < c.height; y++) {
-              for (let x = 0; x < c.width; x++) {
-                const d = Math.hypot(x - r, y - r);
-                if (d < r - 7 || d > r - 1) continue;
-                const i = (y * c.width + x) * 4;
-                if (px[i] > 230 && px[i + 1] > 230 && px[i + 2] > 230 && px[i + 3] > 200) rim++;
-              }
-            }
-            return {
-              // 四隅（まるの外）と、まん中（まるの中）
-              out: at(3, 3),
-              in: at(Math.round(c.width / 2), Math.round(c.height / 2)),
-              rim,
-            };
-          })(),
           title: nodes('.card--studio .card__title')[0]?.textContent ?? '',
           photoSize: leaf('写真の大きさ'),
           photoShape: leaf('写真のかたち'),
@@ -2155,27 +2120,6 @@ try {
       got.look.title === '名前を入れる',
       `題「${got.look.title}」`,
     );
-    /*
-      直せない人には、切ったあとの姿そのものを見せる。
-
-      点線と覆いは「ここで切られますよ、だから中へ寄せてください」と
-      言うための道具の印。まるく切りぬくかどうかは配る人が決めていて、
-      写真も名前も動かせない人には、言われても直しようが無い。
-
-      ただし覆いを外すだけでは足りない。それだと**保存すると消える四隅が、
-      消えない顔で残る。**見るだけの絵なら、保存したものと同じ形で見せる。
-
-      だから四隅はすきま（まるく切られている）、まるの中は絵が出ている、
-      の両方を見る。片方だけだと「絵が1枚も出ていない」も通ってしまう。
-    */
-    const c = got.look.corner;
-    check(
-      '直せない人には、切ったあとの姿を見せる',
-      !!c && c.out[3] < 10 && c.in[3] > 240 && c.rim === 0,
-      c
-        ? `四隅 ${c.out.join(',')} / まるの中 ${c.in.join(',')} / ふちの白い点 ${c.rim}`
-        : '絵が無い',
-    );
     check('名前を打てば、絵に出る', got.gold > 100, `金の画素 ${got.gold}`);
     check('名前を打ったら保存できる', got.blocked === false && !!got.icon);
     check('画面にエラーが出ない', got.errors.length === 0, got.errors.join(' / '));
@@ -2359,23 +2303,48 @@ try {
         let opaque = 0;
         let inside = 0;
         let differ = 0;
+        /*
+          ふちのすぐ内がわに、白い点線が残っていないか。
+
+          まるく切ってしまえば外がわの覆いは消えるが、**切り取り線だけは
+          まるの内がわに引いてあるので生き残る。**
+          この絵はふちまで青いので、白い不透明な画素が並んでいたら線。
+        */
+        let rim = 0;
         for (let y = 0; y < c.height; y++) {
           for (let x = 0; x < c.width; x++) {
             const i = (y * c.width + x) * 4;
             if (mine[i + 3] > 240) opaque++;
+            const d = Math.hypot(x - r, y - r);
+            if (d > r - 7 && d < r - 1) {
+              if (mine[i] > 230 && mine[i + 1] > 230 && mine[i + 2] > 230 && mine[i + 3] > 200) {
+                rim++;
+              }
+            }
             /*
               まるく切りぬく分は、ふちから少し内側だけを見る。
               ふちの半透明はもらった人の画面でだけ掛かるので、
               そこを数えると配りかたに関係なく必ず違う。
             */
-            if (Math.hypot(x - r, y - r) > r - 4) continue;
+            if (d > r - 4) continue;
             inside++;
             let m = 0;
             for (let k = 0; k < 4; k++) m = Math.max(m, Math.abs(mine[i + k] - sent[i + k]));
             if (m > 16) differ++;
           }
         }
-        return { opaque: opaque / (c.width * c.height), inside, differ };
+        const at = (x, y) => {
+          const p = c.getContext('2d').getImageData(x, y, 1, 1).data;
+          return [p[0], p[1], p[2], p[3]];
+        };
+        return {
+          opaque: opaque / (c.width * c.height),
+          inside,
+          differ,
+          rim,
+          out: at(3, 3),
+          in: at(Math.round(c.width / 2), Math.round(c.height / 2)),
+        };
       }, readFileSync(done).toString('base64'));
       await page.close();
       return look;
@@ -2385,6 +2354,34 @@ try {
       !!shown && shown.opaque > 0.7 && shown.differ / shown.inside < 0.01,
       shown
         ? `不透明 ${Math.round(shown.opaque * 100)}% / 配ったものと違う画素 ${shown.differ} / ${shown.inside}`
+        : '絵が出ていない',
+    );
+
+    /*
+      直せない人には、切ったあとの姿そのものを見せる。
+
+      点線と覆いは「ここで切られますよ、だから中へ寄せてください」と
+      言うための道具の印。まるく切りぬくかどうかは配る人が決めていて、
+      写真も名前も動かせない人には、言われても直しようが無い。
+
+      ただし覆いを外すだけでは足りない。それだと**保存すると消える四隅が、
+      消えない顔で残る。**見るだけの絵なら、保存したものと同じ形で見せる。
+
+      ここで見るのは3つ。四隅がすきまであること（切られている）、
+      まんなかに絵が出ていること（「1枚も出ていない」を通さない）、
+      ふちの内がわに白い点線が無いこと（切っても線だけ生き残る）。
+
+      この道（完成アイコンを配る）で見るのには理由がある。こちらの絵は
+      **四隅まで色が詰まっている**ので、切らなければ四隅は色のまま残る。
+      もう一方の道はすきまをとうめいにして配るので、切っても切らなくても
+      四隅はすきま。そちらで見ても、何も見張らない検査になる。
+      （実際そうなっていた。切るのをやめても1件も落ちなかった。）
+    */
+    check(
+      '直せない人には、切ったあとの姿を見せる',
+      !!shown && shown.out[3] < 10 && shown.in[3] > 240 && shown.rim === 0,
+      shown
+        ? `四隅 ${shown.out.join(',')} / まんなか ${shown.in.join(',')} / ふちの白い点 ${shown.rim}`
         : '絵が出ていない',
     );
 
