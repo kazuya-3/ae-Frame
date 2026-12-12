@@ -1855,6 +1855,25 @@ try {
           cropWhere: leaf('どこを切りぬくか'),
           changePhoto: btn(/写真だけ変える/),
           backToCut: btn(/背景けしにもどる/),
+          /*
+            配る人が決めた見た目を、もらった人が変えられないか。
+
+            一枚で完成している絵を配るときは、**名前だけが各自のもの**で、
+            ほかは全部もう決まっている。ここが1つでも開いていると、
+            もらった人ごとに違う見た目になって「そろえる」が崩れる。
+
+            `plateMove` は「うごかすもの」の中の「名前」。もらった人の画面では
+            「うごかすもの」そのものが出ないので、0 でなければ置き場所を
+            動かせることになる。
+          */
+          plateMove: nodes('button').some((b) => b.textContent.trim() === '名前'),
+          plateSize: leaf('名前の大きさ'),
+          plateFont: leaf('字体'),
+          plateBoard: leaf('名前のしたじき'),
+          plateColor: leaf('字の色'),
+          plateOff: btn(/名前の欄(はつけない|をつける)/),
+          gapPick: leaf('すきまの色'),
+          roundPick: btn(/まるく切りぬく|しかくいまま保存する/),
         };
       });
 
@@ -2120,7 +2139,39 @@ try {
       got.look.title === '名前を入れる',
       `題「${got.look.title}」`,
     );
+    /*
+      金で出ることが、そのまま「配る人の色が渡っている」の証拠になる。
+      名前の色の既定は**白**（lib/plate.ts の startPlate）で、もらった人は
+      色を選べない。金の画素があるなら、その金はレシピから来ている。
+    */
     check('名前を打てば、絵に出る', got.gold > 100, `金の画素 ${got.gold}`);
+    /*
+      一枚で完成している絵を配るときの線引き。
+
+        打つ字      … もらった人のもの
+        それ以外    … 配った人のもの（置き場所・大きさ・字体・色・したじき、
+                       すきまの色、まるく切りぬくか）
+
+      名前の欄が出ているだけでは足りない。**ほかが閉じていること**まで
+      見ないと、「そろえる」と言いながら各自の見た目になる。
+    */
+    const open = Object.entries({
+      置き場所: got.look.plateMove,
+      大きさ: got.look.plateSize,
+      字体: got.look.plateFont,
+      したじき: got.look.plateBoard,
+      色: got.look.plateColor,
+      欄を消す: got.look.plateOff,
+      すきまの色: got.look.gapPick,
+      まるく切りぬく: got.look.roundPick,
+    })
+      .filter(([, v]) => v)
+      .map(([k]) => k);
+    check(
+      '名前は打てるのに、配る人が決めた見た目は変えられない',
+      got.look.nameBox && open.length === 0,
+      `名前の欄 ${got.look.nameBox} / 触れてしまうもの ${open.join('・') || 'なし'}`,
+    );
     check('名前を打ったら保存できる', got.blocked === false && !!got.icon);
     check('画面にエラーが出ない', got.errors.length === 0, got.errors.join(' / '));
 
@@ -2234,6 +2285,24 @@ try {
       '完成アイコンをもらった人も、名前を打つ画面へ直行する',
       doneGot.look.cards === '3' && doneGot.look.nameBox,
       `出ている画面 ${doneGot.look.cards || 'なし'} / 名前の欄 ${doneGot.look.nameBox}`,
+    );
+    /* 手もちの完成アイコンから配った場合も、同じ線引きになっているか */
+    const doneOpen = Object.entries({
+      置き場所: doneGot.look.plateMove,
+      大きさ: doneGot.look.plateSize,
+      字体: doneGot.look.plateFont,
+      したじき: doneGot.look.plateBoard,
+      色: doneGot.look.plateColor,
+      欄を消す: doneGot.look.plateOff,
+      すきまの色: doneGot.look.gapPick,
+      まるく切りぬく: doneGot.look.roundPick,
+    })
+      .filter(([, v]) => v)
+      .map(([k]) => k);
+    check(
+      '完成アイコンをもらった人も、名前だけが自分のもの',
+      doneGot.look.nameBox && doneOpen.length === 0,
+      `名前の欄 ${doneGot.look.nameBox} / 触れてしまうもの ${doneOpen.join('・') || 'なし'}`,
     );
     /*
       配られた絵が、そのまま出ているか。
