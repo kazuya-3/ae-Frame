@@ -5508,11 +5508,22 @@ try {
     );
 
     const make = page.getByRole('button', { name: /^リンクを作る$/ });
-    check('アイコンでも、リンクを作る口が出る', (await make.count()) === 1);
-    await make.click();
-    await waitFor(async () => (await page.getByLabel('配るリンク').count()) > 0, 20000);
-    const link = await page.getByLabel('配るリンク').inputValue();
-    check('アイコンのリンクができる', /#\/f\/[A-Za-z0-9_-]{4,40}$/.test(link), link);
+    const hasMake = (await make.count()) === 1;
+    check('アイコンでも、リンクを作る口が出る', hasMake);
+    /*
+      口が無いときは押しにいかない。押しにいくと、ここで検証が止まって
+      この先が1件も報告されなくなる（名前の欄のところと同じ理由）。
+    */
+    let link = '';
+    if (hasMake) {
+      await make.click();
+      await waitFor(async () => (await page.getByLabel('配るリンク').count()) > 0, 20000).catch(
+        () => {},
+      );
+      if (await page.getByLabel('配るリンク').count())
+        link = await page.getByLabel('配るリンク').inputValue();
+    }
+    check('アイコンのリンクができる', /#\/f\/[A-Za-z0-9_-]{4,40}$/.test(link), link || 'できない');
 
     /* 配る人自身の仕上がり。もらった人と1バイト比べる相手 */
     const dl = page.waitForEvent('download', { timeout: 20000 }).catch(() => null);
