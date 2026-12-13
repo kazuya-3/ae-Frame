@@ -5390,6 +5390,224 @@ try {
     );
   }
 
+  /*
+    ■ アイコンそのものを、リンクで配る
+
+    ── なぜ別に見るのか ──
+
+    「一枚で完成している絵を配る」と「リンクで配る」は、どちらも検査が
+    あった。けれど**組み合わせた道**は1件も通っていなかった。
+    一枚で完成している絵をファイルで配る検査と、ふつうのフレームを
+    リンクで配る検査が、別々に在っただけだった。
+
+    配る人がいちばんやりたいのは、たぶんこの組み合わせ。
+    おそろいのアイコンを作って、**URLをひとつ投げる**。もらった人は
+    押して、自分の名前を打って、保存する。写真は要らない。
+    ファイルを長押しで保存してもらう必要も無い。
+
+    ── 見るところ ──
+
+    リンクを押した人の画面に、名前の欄**だけ**が開いていること。
+    そして配った人と1バイト違わない絵になること（名前が同じなら）。
+  */
+  console.log('\n■ アイコンそのものを、リンクで配る');
+  {
+    /** もらった人の画面に、何が開いているか */
+    const openThings = (page) =>
+      page.evaluate(() => {
+        const vis = (e) => !!e && !!e.offsetParent;
+        const nodes = (sel) => [...document.querySelectorAll(sel)].filter(vis);
+        const leaf = (s) =>
+          nodes('*').some((e) => e.children.length === 0 && e.textContent.trim() === s);
+        const btn = (re) => nodes('button').some((b) => re.test(b.textContent));
+        return {
+          cards: nodes('.card__num')
+            .map((e) => e.textContent)
+            .join(','),
+          nameBox: nodes('input[aria-label="名前"]').length,
+          typed: nodes('input[aria-label="名前"]')[0]?.value ?? null,
+          title: nodes('.card--studio .card__title')[0]?.textContent ?? '',
+          /* もらった人が触れてはいけないもの */
+          写真の大きさ: leaf('写真の大きさ'),
+          写真のかたち: leaf('写真のかたち'),
+          置き場所: nodes('button').some((b) => b.textContent.trim() === '名前'),
+          大きさ: leaf('名前の大きさ'),
+          字体: leaf('字体'),
+          したじき: leaf('名前のしたじき'),
+          色: leaf('字の色'),
+          欄を消す: btn(/名前の欄(はつけない|をつける)/),
+          すきまの色: leaf('すきまの色'),
+          まるく切りぬく: btn(/まるく切りぬく|しかくいまま保存する/),
+          写真をえらぶ: nodes('input[type=file]').length > 0,
+        };
+      });
+
+    const dir = mkdtempSync(join(tmpdir(), 'aeframe-wholelink-'));
+
+    // --- 配る人：アイコンを仕上げて、名前の場所を決めて、リンクにする ---
+    let page = await browser.newPage({ viewport: PHONE });
+    await page.route('**huggingface.co/**', (r) => r.abort());
+    await page.goto(LINK_BASE_SHARED, { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: 'はじめる' }).click().catch(() => {});
+    await page.setInputFiles('input[type=file]', join(FIXTURES, 'photo-mark.png'));
+    await page.waitForTimeout(600);
+    await page.getByRole('button', { name: /つぎへ：フレームをえらぶ/ }).click();
+    await page.waitForTimeout(400);
+    await page.setInputFiles('input[type=file]', join(FIXTURES, 'neon.png'));
+    await page.waitForTimeout(4000);
+    await page.getByRole('button', { name: /これでOK/ }).click();
+    await page.waitForTimeout(1300);
+
+    /*
+      置きかたを 100% から動かしておく。
+      一枚で完成している絵には置きかたがもう焼けているので、もらった人の
+      画面でもう一度かけると二重になる。100% のままだと、二重にかけても
+      絵が変わらないので、その壊れかたが見つからない。
+    */
+    await page.getByRole('button', { name: /^フレーム(をうごかす)?$/ }).click();
+    await page.waitForTimeout(200);
+    await setSlider(page, 'フレームの大きさ', 80);
+    await page.waitForTimeout(300);
+    /* すきまをとうめいにして、写真も小さく。混ざりものが出てくるようにする */
+    await page
+      .getByRole('group', { name: 'すきまの色' })
+      .getByRole('button', { name: 'とうめい', exact: true })
+      .click();
+    await page.waitForTimeout(250);
+    await page.getByRole('button', { name: /^写真(をうごかす)?$/ }).click();
+    await page.waitForTimeout(200);
+    await setSlider(page, '写真の大きさ', 50);
+    await page.waitForTimeout(300);
+
+    // 名前の場所を決める（打つ字はもらった人が決める）
+    await page.getByRole('button', { name: /名前の欄はつけない/ }).click();
+    await page.waitForTimeout(250);
+    await page.getByLabel('見本の名前').fill('なまえ');
+    await page.waitForTimeout(2000);
+    await page
+      .getByRole('group', { name: '字の色' })
+      .getByRole('button', { name: '金', exact: true })
+      .click();
+    await page.waitForTimeout(400);
+
+    await page.getByRole('button', { name: /みんなの見た目をそろえる/ }).click();
+    await page.waitForTimeout(300);
+    await page.getByRole('button', { name: /写真に重ねて使う/ }).click();
+    await page.waitForTimeout(300);
+    await page.getByLabel('フレームの名前').fill('おそろいアイコン');
+    await page.waitForTimeout(200);
+
+    /*
+      押す直前の断り書き。ここだけは、ふつうのフレームと変わってはいけない。
+      一枚で完成している絵には、配る人の写真が入っていることがある。
+    */
+    check(
+      'アイコンを上げるときは、写真ごと上がると書いてある',
+      (await page.getByText(/このアイコンの絵が、そのままインターネットに送られます/).count()) ===
+        1 && (await page.getByText(/あなたの写真は送られません/).count()) === 0,
+    );
+
+    const make = page.getByRole('button', { name: /^リンクを作る$/ });
+    check('アイコンでも、リンクを作る口が出る', (await make.count()) === 1);
+    await make.click();
+    await waitFor(async () => (await page.getByLabel('配るリンク').count()) > 0, 20000);
+    const link = await page.getByLabel('配るリンク').inputValue();
+    check('アイコンのリンクができる', /#\/f\/[A-Za-z0-9_-]{4,40}$/.test(link), link);
+
+    /* 配る人自身の仕上がり。もらった人と1バイト比べる相手 */
+    const dl = page.waitForEvent('download', { timeout: 20000 }).catch(() => null);
+    await page.getByRole('button', { name: /画像をほぞんする/ }).click();
+    const out = await dl;
+    const mine = out ? join(dir, 'maker.png') : null;
+    if (out) await out.saveAs(mine);
+    await page.close();
+
+    // --- もらう人：URLを押すだけ ---
+    page = await browser.newPage({ viewport: PHONE });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e.message)));
+    await page.route('**huggingface.co/**', (r) => r.abort());
+    await page.goto(LINK_BASE_SHARED + link.slice(link.indexOf('#')), { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: 'はじめる' }).click().catch(() => {});
+    await page.waitForTimeout(2500);
+
+    const look = await openThings(page);
+    check(
+      'リンクを押すと、写真をえらばずに名前を打つ画面が出る',
+      look.cards === '3' && look.nameBox === 1,
+      `出ている画面 ${look.cards || 'なし'} / 名前の欄 ${look.nameBox}`,
+    );
+    check(
+      '画面の題も「名前を入れる」になっている',
+      look.title === '名前を入れる',
+      `題「${look.title}」`,
+    );
+    check(
+      '配る人が打った見本の字は、リンクの先にも渡らない',
+      look.typed === '',
+      `欄の中「${look.typed}」`,
+    );
+    check(
+      'リンクで来た人にも、写真をえらばせない',
+      look.写真をえらぶ === false,
+      `写真の口 ${look.写真をえらぶ}`,
+    );
+    /*
+      ここが本題。開いているのは名前の欄だけで、ほかは全部
+      配った人のもののままか。
+    */
+    const open = [
+      '写真の大きさ',
+      '写真のかたち',
+      '置き場所',
+      '大きさ',
+      '字体',
+      'したじき',
+      '色',
+      '欄を消す',
+      'すきまの色',
+      'まるく切りぬく',
+    ].filter((k) => look[k]);
+    check(
+      'リンクで来た人も、打てるのは名前だけ',
+      open.length === 0,
+      `触れてしまうもの ${open.join('・') || 'なし'}`,
+    );
+
+    await page.getByLabel('名前', { exact: true }).fill('なまえ');
+    await page.waitForTimeout(2500);
+    const gold = await page.evaluate(() => {
+      const c = document.querySelector('.stage canvas');
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4)
+        if (d[i] > 190 && d[i + 1] > 150 && d[i + 1] < 230 && d[i + 2] < 150 && d[i + 3] > 200) n++;
+      return n;
+    });
+    /*
+      名前の色の既定は白。もらった人は色を選べない。
+      金で出ているなら、その金は配った人のレシピから来ている。
+    */
+    check('打った名前が、配る人の決めた色と場所で出る', gold > 100, `金の画素 ${gold}`);
+
+    const dl2 = page.waitForEvent('download', { timeout: 20000 }).catch(() => null);
+    await page.getByRole('button', { name: /画像をほぞんする/ }).click();
+    const out2 = await dl2;
+    const theirs = out2 ? join(dir, 'taker.png') : null;
+    if (out2) await out2.saveAs(theirs);
+    check('リンクで来た人も、保存できる', !!theirs);
+    check('画面にエラーが出ない', errors.length === 0, errors.join(' / '));
+    await page.close();
+
+    const same =
+      !!mine && !!theirs && Buffer.compare(readFileSync(mine), readFileSync(theirs)) === 0;
+    check(
+      '同じ名前なら、配る人とリンクで来た人の仕上がりが1バイト違わない',
+      same,
+      same ? '1バイト違わない' : 'ちがう',
+    );
+  }
+
   console.log('\n■ リンクを止める');
   {
     console.log('  （送り先を止めたビルドを作っています…）');
