@@ -5574,10 +5574,20 @@ try {
       `触れてしまうもの ${open.join('・') || 'なし'}`,
     );
 
-    await page.getByLabel('名前', { exact: true }).fill('なまえ');
-    await page.waitForTimeout(2500);
+    /*
+      欄が無いときは打たない。
+
+      ここで待ってしまうと、**名前の場所が渡っていないときに検証ごと落ちる**。
+      落ちるのと「落ちたことを報告する」のは別で、途中で止まると
+      この先の検査が1件も報告されなくなる。
+    */
+    if (look.nameBox) {
+      await page.getByLabel('名前', { exact: true }).fill('なまえ');
+      await page.waitForTimeout(2500);
+    }
     const gold = await page.evaluate(() => {
       const c = document.querySelector('.stage canvas');
+      if (!c) return -1;
       const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
       let n = 0;
       for (let i = 0; i < d.length; i += 4)
@@ -5591,7 +5601,10 @@ try {
     check('打った名前が、配る人の決めた色と場所で出る', gold > 100, `金の画素 ${gold}`);
 
     const dl2 = page.waitForEvent('download', { timeout: 20000 }).catch(() => null);
-    await page.getByRole('button', { name: /画像をほぞんする/ }).click();
+    await page
+      .getByRole('button', { name: /画像をほぞんする/ })
+      .click()
+      .catch(() => {});
     const out2 = await dl2;
     const theirs = out2 ? join(dir, 'taker.png') : null;
     if (out2) await out2.saveAs(theirs);
